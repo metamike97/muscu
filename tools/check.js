@@ -144,4 +144,16 @@ assert.equal(s.day, dayNum('2030-01-21'));
 assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 8, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 248);
 assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 9, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 250);
 
+// proposition de Claude (suggestion.json) : affichée seulement si elle est à jour et respecte les règles
+const sug = (x) => run('cleanSuggestion')({ forDate: '2030-01-14', type: 'frac', title: '6x800', basedOnRunId: '2030-01-10T10:00', ...x });
+const cs = (list, x, today, work = () => false) => run('claudeSuggestion')(list, sug(x), dayNum(today), work);
+const lastEf = [frac('2030-01-08'), ef('2030-01-10')];
+assert.equal(cs(lastEf, {}, '2030-01-14').title, '6x800', 'valable');
+assert.equal(cs([...lastEf, ef('2030-01-13')], {}, '2030-01-14'), null, 'une course est arrivée depuis : périmée');
+assert.equal(cs(lastEf, { forDate: '2030-01-13' }, '2030-01-14'), null, 'date passée');
+assert.equal(cs(lastEf, {}, '2030-01-14', () => true), null, 'séance dure un jour travaillé : refusée');
+assert.equal(cs(lastEf, { type: 'ef' }, '2030-01-14', () => true).type, 'ef', 'footing un jour travaillé : accepté');
+assert.equal(cs([frac('2030-01-13')], { basedOnRunId: '2030-01-13T10:00' }, '2030-01-14'), null, 'deux séances dures de suite : refusée');
+assert.equal(run('cleanSuggestion')({ type: 'sprint', forDate: '2030-01-14', title: 'x' }), null, 'type inconnu refusé');
+
 console.log('OK : toutes les vérifications passent');

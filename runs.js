@@ -6,12 +6,14 @@ const CYCLE_KEY = 'muscu.cycle';
 
 const runs = {
   list: [], sha: null, updatedAt: null,
+  sug: null, // proposition écrite par Claude (suggestion.json), voir claudeSuggestion
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem(RUNS_KEY)) || {}); } catch (e) {}
     this.list = Array.isArray(this.list) ? this.list.map(cleanRun).filter(Boolean) : [];
+    this.sug = cleanSuggestion(this.sug);
   },
   save() {
-    try { localStorage.setItem(RUNS_KEY, JSON.stringify({ list: this.list, sha: this.sha, updatedAt: this.updatedAt })); } catch (e) {}
+    try { localStorage.setItem(RUNS_KEY, JSON.stringify({ list: this.list, sha: this.sha, updatedAt: this.updatedAt, sug: this.sug })); } catch (e) {}
   },
 };
 
@@ -32,18 +34,35 @@ function cleanRun(x) {
   };
 }
 
-// appelé par runSync après la synchro muscu ; une erreur ici ne fait pas échouer la synchro
-async function fetchRuns() {
-  const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/runs.json');
-  if (r.status === 404) return; // pas encore de courses
+// proposition écrite par la commande /prochaine-seance (dépôt muscu-data) ; mal formée -> null
+const SUG_TYPES = ['frac', 'tempo', 'ef', 'long', 'repos'];
+function cleanSuggestion(x) {
+  if (!x || !SUG_TYPES.includes(x.type) || !/^\d{4}-\d\d-\d\d$/.test(x.forDate) || typeof x.title !== 'string') return null;
+  return { forDate: x.forDate, type: x.type, title: x.title.slice(0, 80), details: str(x.details, 600), reasons: str(x.reasons, 600),
+    targetPaceSecKm: fin(x.targetPaceSecKm, 120, 900), basedOnRunId: x.basedOnRunId == null ? null : String(x.basedOnRunId).slice(0, 40), createdAt: str(x.createdAt, 40) };
+}
+
+// lit un fichier JSON du dépôt de synchro -> { doc, sha }, null si absent
+async function readRepoJson(name) {
+  const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/' + name);
+  if (r.status === 404) return null;
   if (!r.ok) throw await apiFail(r);
   const j = await r.json();
-  if (j.sha === runs.sha) return; // inchangé
   // shortcut: l'API renvoie le contenu jusqu'à 1 Mo (12 mois de courses ≈ 80 Ko) ; au-delà, passer par le blob comme readRemote
-  const doc = JSON.parse(b64dec(j.content));
-  runs.list = (Array.isArray(doc.runs) ? doc.runs : []).map(cleanRun).filter(Boolean);
-  runs.sha = j.sha;
-  runs.updatedAt = str(doc.updatedAt, 40);
+  return { sha: j.sha, doc: () => JSON.parse(b64dec(j.content)) };
+}
+
+// appelé par runSync après la synchro muscu ; une erreur ici ne fait pas échouer la synchro
+async function fetchRuns() {
+  const f = await readRepoJson('runs.json');
+  if (f && f.sha !== runs.sha) {
+    const doc = f.doc();
+    runs.list = (Array.isArray(doc.runs) ? doc.runs : []).map(cleanRun).filter(Boolean);
+    runs.sha = f.sha;
+    runs.updatedAt = str(doc.updatedAt, 40);
+  }
+  const g = await readRepoJson('suggestion.json');
+  runs.sug = g ? cleanSuggestion(g.doc()) : null;
   runs.save();
 }
 
@@ -100,12 +119,8 @@ function nextRun(list, today, workday = (n) => isWorkday(n)) {
     const monday = n - weekdayOf(n);
     const week = past.filter((r) => runDay(r) >= monday);
     if (week.length >= RUNS_PER_WEEK) continue;
-    const lastHard = past.find(isHard);
-    const reasons = [];
-    let canHard = true;
-    if (past[0] && isHard(past[0])) { canHard = false; reasons.push('dernière course dure : pas deux séances dures de suite'); }
-    else if (lastHard && n - runDay(lastHard) < 2) { canHard = false; reasons.push('moins de 48 h depuis la dernière séance dure'); }
-    if (workday(n)) { canHard = false; reasons.push('jour travaillé : pas de séance dure'); }
+    const reasons = hardBlockers(past, n, workday);
+    const canHard = !reasons.length;
     const done = (t) => week.some((r) => runType(r) === t);
     if (canHard && !done('frac')) return { day: n, type: 'frac', reasons: ['fractionné de la semaine pas encore fait'], ref: pickInterval(past) };
     if (canHard && !done('tempo') && week.length < RUNS_PER_WEEK - 1) {
@@ -114,6 +129,28 @@ function nextRun(list, today, workday = (n) => isWorkday(n)) {
     return { day: n, type: 'ef', reasons: reasons.length ? reasons : ['séances rapides de la semaine déjà faites'], ref: past.find((r) => runType(r) === 'ef') || null };
   }
   return null;
+}
+
+// raisons d'interdire une séance dure le jour n (past : courses déjà faites, de la plus récente à la plus ancienne) ; [] = permise
+function hardBlockers(past, n, workday = (d) => isWorkday(d)) {
+  const done = past.filter((r) => runDay(r) < n);
+  const lastHard = done.find(isHard), out = [];
+  if (done[0] && isHard(done[0])) out.push('dernière course dure : pas deux séances dures de suite');
+  else if (lastHard && n - runDay(lastHard) < 2) out.push('moins de 48 h depuis la dernière séance dure');
+  if (workday(n)) out.push('jour travaillé : pas de séance dure');
+  return out;
+}
+
+// proposition de Claude, si elle est encore valable : faite après la dernière course reçue, pour aujourd'hui ou plus tard,
+// et conforme aux règles (sinon l'app revient à la proposition calculée par nextRun)
+function claudeSuggestion(list, sug, today, workday = (d) => isWorkday(d)) {
+  if (!sug) return null;
+  const n = dayNum(sug.forDate);
+  const past = list.filter((r) => runDay(r) <= today).sort((a, b) => (a.start < b.start ? 1 : -1));
+  if (n < today || (past[0] && sug.basedOnRunId !== past[0].id)) return null; // une course est arrivée depuis : périmée
+  if (['frac', 'tempo'].includes(sug.type) && hardBlockers(past, n, workday).length) return null;
+  if (sug.type === 'long' && workday(n)) return null;
+  return { ...sug, day: n };
 }
 
 // fractionné à refaire : parmi ceux des 6 dernières semaines, celui fait le moins récemment (rotation)
@@ -176,6 +213,14 @@ function runSuggestionCard() {
     return card;
   }
   const today = dayNum(dayKeyOf(Date.now()));
+  const c = claudeSuggestion(runs.list, runs.sug, today);
+  if (c) {
+    card.append(h('div', { class: 'eyebrow' }, dayLabel(c.day, today) + ' · proposé par Claude'), h('div', { class: 'run-next' }, c.title));
+    if (c.details) card.append(h('p', {}, c.details));
+    if (c.targetPaceSecKm) card.append(h('p', {}, 'Objectif : ', h('b', {}, paceText(c.targetPaceSecKm))));
+    if (c.reasons) card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + c.reasons));
+    return card;
+  }
   const s = nextRun(runs.list, today);
   if (!s) { card.append(h('p', { class: 'muted' }, 'Semaine complète : repos jusqu\'à lundi.')); return card; }
   const name = s.type === 'frac' && s.ref ? 'Fractionné · ' + workoutKey(s.ref) : RUN_TYPE_LABEL[s.type];
