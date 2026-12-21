@@ -210,6 +210,7 @@ async function runSync({ manual = false } = {}) {
     sync.cfg.lastSync = Date.now();
     sync.cfg.lastError = null;
     ok = true;
+    try { await fetchRuns(); } catch (e) {} // courses Garmin (runs.js) : une erreur ici ne bloque pas la synchro
   } catch (e) {
     sync.cfg.lastError = friendlyError(e);
     if (manual) toast(sync.cfg.lastError);

@@ -105,6 +105,12 @@ function renderHome(root) {
       h('div', { class: 'grow' }, h('b', {}, 'Séance en cours'), h('div', { class: 'muted' }, active.name + ' · commencée ' + fmtDate(active.start))),
       h('button', { class: 'btn primary', onclick: () => openSession(active.id) }, 'Reprendre')),
 
+    h('h2', {}, '7 derniers jours'),
+    recapCard(),
+    h('h2', {}, 'Prochaines séances'),
+    suggestionCard(groupStats(), history.length),
+    runSuggestionCard(),
+
     !active && h('button', { class: 'btn primary wide', onclick: () => startSession(null) }, '+ Séance libre'),
 
     h('h2', {}, 'Modèles'),

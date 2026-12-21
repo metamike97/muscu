@@ -138,6 +138,8 @@ function renderSettings(root) {
     persistLine,
     h('h2', {}, 'Synchronisation'),
     renderSyncCard(),
+    h('h2', {}, 'Course à pied'),
+    runSettingsCard(),
     h('h2', {}, 'Mes exercices'),
     customListCard(),
     h('h2', {}, 'Matériel'),

@@ -4,6 +4,7 @@
 //   - moveExercise : déplacement dans un modèle ou une séance, sans jamais couper un groupe
 //   - carryForward : report de la charge et des reps d'une série validée sur les suivantes
 //   - mergeDocs : fusion de la synchro (suppressions, versions les plus récentes, champs absents d'un ancien fichier)
+//   - courses (runs.js) : type de séance d'après le titre, cycle de travail, prochaine course proposée
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -18,7 +19,7 @@ const ctx = vm.createContext({
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js', 'calendar.js', 'runs.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -103,5 +104,44 @@ assert.equal(m.customExercises.length, 1, 'exercices perso gardés');
 // le texte du conseil de progression n'est pas gardé dans une séance terminée
 m = merge({ templates: [], sessions: [sess('s3', 50, { exercises: [{ exId: 'Pushups', why: 'texte', sugReps: 9, sets: [{ kg: 0, reps: 10, done: true }] }] })] }, { templates: [], sessions: [] });
 assert.equal('why' in m.sessions[0].exercises[0] || 'sugReps' in m.sessions[0].exercises[0], false);
+
+// ---------- courses (runs.js) ---------- (données fictives : ce dépôt est public)
+const R = (start, title, extra = {}) => run('cleanRun')({ id: start, start, title, kind: title.includes(' - ') ? 'int' : 'ef', km: 8, durationSec: 2700, ...extra });
+const runType = run('runType'), workoutKey = run('workoutKey'), isWorkday = run('isWorkday'), dayNum = run('dayNum');
+assert.equal(runType(R('2030-01-09T10:00', "Ville - 5x1km @ 4'10-4'20")), 'frac');
+assert.equal(runType(R('2030-01-09T10:00', 'Ville - Seuil 3x10')), 'tempo');
+assert.equal(runType(R('2030-01-09T10:00', 'Ville - Sortie longue')), 'long');
+assert.equal(runType(R('2030-01-09T10:00', 'Ville Course à pied')), 'ef');
+assert.equal(workoutKey(R('2030-01-09T10:00', "Ville - 6x800 3'50-4'00/")), '6x800');
+assert.equal(run('cleanRun')({ id: 'x', start: 'pas une date' }), null, 'course mal formée refusée');
+assert.equal(run('runEffort')(R('2030-01-09T10:00', 'x', { note: 'dur, 9/10' })), 9, 'ressenti lu dans le commentaire');
+
+// cycle 2/2/3 à partir d'un lundi de grande semaine pris au hasard ; marche aussi avant la date de référence
+const ref = '2030-01-07', at = (d) => dayNum(ref) + d, wd = (d) => isWorkday(at(d), ref);
+assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map(wd), [true, true, false, false, true, true, true], 'grande semaine');
+assert.deepEqual([7, 8, 9, 10, 11, 12, 13].map(wd), [false, false, true, true, false, false, false], 'petite semaine');
+assert.deepEqual([-14, -12, -5, -4].map(wd), [true, false, true, true], 'avant la référence');
+
+// prochaine course (lundi 14/01/2030)
+const nextRun = (list, today, work = () => false) => JSON.parse(JSON.stringify(run('nextRun')(list, dayNum(today), work)));
+const ef = (d) => R(d + 'T10:00', 'Ville Course à pied'), frac = (d, t = 'Ville - 6x800', x = {}) => R(d + 'T10:00', t, x);
+// rien cette semaine, dernière séance dure 5 jours avant : fractionné aujourd'hui, le moins récent de la rotation
+let s = nextRun([frac('2030-01-09', 'Ville - 5x1km'), frac('2029-12-29', 'Ville - 6x800'), ef('2030-01-10')], '2030-01-14');
+assert.equal(s.type, 'frac'); assert.equal(s.day, dayNum('2030-01-14')); assert.equal(workoutKey(s.ref), '6x800');
+// jour travaillé : pas de séance dure ce jour-là, endurance fondamentale à la place
+s = nextRun([ef('2030-01-10')], '2030-01-14', (n) => n === dayNum('2030-01-14'));
+assert.equal(s.type, 'ef');
+// course déjà faite aujourd'hui : on propose pour demain ; fractionné la veille : pas de séance dure
+s = nextRun([frac('2030-01-14')], '2030-01-14');
+assert.equal(s.day, dayNum('2030-01-15')); assert.equal(s.type, 'ef');
+// fractionné lundi, footing mardi : jeudi peut accueillir le seuil (48 h passées, dernière course facile)
+s = nextRun([frac('2030-01-14'), ef('2030-01-15')], '2030-01-17');
+assert.equal(s.type, 'tempo');
+// 4 courses cette semaine : rien avant lundi prochain
+s = nextRun(['2030-01-14', '2030-01-15', '2030-01-16', '2030-01-17'].map(ef), '2030-01-18');
+assert.equal(s.day, dayNum('2030-01-21'));
+// progression : ressenti 8/10 -> 2 s/km plus vite ; 9/10 -> même allure
+assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 8, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 248);
+assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 9, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 250);
 
 console.log('OK : toutes les vérifications passent');

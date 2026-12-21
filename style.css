@@ -365,3 +365,13 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) {
   :root { --muted: #c7c7cc; --sep: rgba(255,255,255,.5); }
 }
+
+/* Accueil : 7 derniers jours (runs.js) — le sport est écrit en toutes lettres, la couleur ne fait que le doubler */
+.recap-day { font-size: 0.8rem; font-weight: 600; color: var(--muted); margin: 12px 0 4px; }
+.recap-item { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; min-height: 44px; }
+.recap-item.tap { cursor: pointer; }
+.recap-item + .recap-item { border-top: 1px solid var(--sep); }
+.recap-sport { flex: none; margin-top: 2px; min-width: 52px; text-align: center; font-weight: 600; }
+.recap-sport.is-run { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.recap-sport.is-str { background: var(--accent-soft); }
+.run-next { font-family: var(--round); font-size: 1.15rem; font-weight: 700; margin: 2px 0 6px; }

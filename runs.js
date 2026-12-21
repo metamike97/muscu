@@ -1,0 +1,219 @@
+// Courses Garmin : lues dans runs.json du dépôt de synchro (écrit chaque matin par la tâche GitHub de ce dépôt).
+// Gardées sur l'appareil sous leur propre clé : jamais dans data.json, ni dans l'export, ni dans la fusion de la synchro.
+// Cycle de travail : réglage de cet appareil (clé séparée, non synchronisé), vide par défaut = aucune contrainte.
+const RUNS_KEY = 'muscu.runs';
+const CYCLE_KEY = 'muscu.cycle';
+
+const runs = {
+  list: [], sha: null, updatedAt: null,
+  load() {
+    try { Object.assign(this, JSON.parse(localStorage.getItem(RUNS_KEY)) || {}); } catch (e) {}
+    this.list = Array.isArray(this.list) ? this.list.map(cleanRun).filter(Boolean) : [];
+  },
+  save() {
+    try { localStorage.setItem(RUNS_KEY, JSON.stringify({ list: this.list, sha: this.sha, updatedAt: this.updatedAt })); } catch (e) {}
+  },
+};
+
+// ---------- lecture (trust boundary : le fichier vient du dépôt) ----------
+const fin = (v, lo, hi) => (Number.isFinite(v) && v >= lo && v <= hi ? v : null);
+const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : null);
+function cleanRun(x) {
+  if (!x || typeof x.id !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(x.start)) return null;
+  const laps = Array.isArray(x.laps)
+    ? x.laps.filter((l) => l && fin(l.m, 1, 1e5) && fin(l.sec, 1, 1e5)).map((l) => ({ m: l.m, sec: l.sec, hrAvg: fin(l.hrAvg, 30, 250), hrMax: fin(l.hrMax, 30, 250) }))
+    : null;
+  const reps = x.reps && fin(x.reps.n, 1, 200) ? { n: x.reps.n, m: fin(x.reps.m, 1, 1e5), paceSecKm: fin(x.reps.paceSecKm, 60, 1800) } : null;
+  return {
+    id: x.id.slice(0, 40), start: x.start, title: str(x.title, 200) || '', note: str(x.note, 2000),
+    kind: ['int', 'ef', 'x'].includes(x.kind) ? x.kind : 'ef',
+    km: fin(x.km, 0, 500) || 0, durationSec: fin(x.durationSec, 0, 2e5) || 0, paceSecKm: fin(x.paceSecKm, 60, 1800),
+    hrAvg: fin(x.hrAvg, 30, 250), hrMax: fin(x.hrMax, 30, 250), rpe: fin(x.rpe, 1, 10), feel: fin(x.feel, 0, 100), reps, laps,
+  };
+}
+
+// appelé par runSync après la synchro muscu ; une erreur ici ne fait pas échouer la synchro
+async function fetchRuns() {
+  const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/runs.json');
+  if (r.status === 404) return; // pas encore de courses
+  if (!r.ok) throw await apiFail(r);
+  const j = await r.json();
+  if (j.sha === runs.sha) return; // inchangé
+  // shortcut: l'API renvoie le contenu jusqu'à 1 Mo (12 mois de courses ≈ 80 Ko) ; au-delà, passer par le blob comme readRemote
+  const doc = JSON.parse(b64dec(j.content));
+  runs.list = (Array.isArray(doc.runs) ? doc.runs : []).map(cleanRun).filter(Boolean);
+  runs.sha = j.sha;
+  runs.updatedAt = str(doc.updatedAt, 40);
+  runs.save();
+}
+
+// ---------- type de séance, d'après le titre « Lieu - contenu » ----------
+const runLabel = (r) => (r.title.includes(' - ') ? r.title.split(' - ').slice(1).join(' - ').trim() : '');
+// 'frac' fractionné, 'tempo' seuil ou tempo, 'long' sortie longue, 'ef' endurance fondamentale, 'autre' (tapis, rééducation)
+function runType(r) {
+  if (r.kind === 'x') return 'autre';
+  const label = norm(runLabel(r));
+  if (!label) return 'ef';
+  if (/seuil|tempo|threshold/.test(label)) return 'tempo';
+  if (/longue|\bsl\b/.test(label)) return 'long';
+  if (/footing|endurance|\bef\b|\bz2\b|recup/.test(label)) return 'ef';
+  return 'frac';
+}
+const RUN_TYPE_LABEL = { frac: 'Fractionné', tempo: 'Seuil / tempo', long: 'Sortie longue', ef: 'Endurance fondamentale', autre: 'Course' };
+const isHard = (r) => ['frac', 'tempo'].includes(runType(r));
+// « 6x800 3'50-4'00 » -> « 6x800 » : sert à faire tourner les fractionnés
+function workoutKey(r) {
+  const m = runLabel(r).match(/\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:km|m|['’´])?/i);
+  return m ? m[0].replace(/\s+/g, '').replace('×', 'x').toLowerCase() : norm(runLabel(r)).slice(0, 30);
+}
+// ressenti sur 10 : saisi dans Garmin (effort perçu), sinon « 8/10 » écrit dans le commentaire
+function runEffort(r) {
+  if (r.rpe != null) return r.rpe;
+  const m = (r.note || '').match(/(\d+(?:[.,]\d)?)\s*\/\s*10/);
+  return m ? fin(parseFloat(m[1].replace(',', '.')), 0, 10) : null;
+}
+
+// ---------- cycle de travail 2/2/3 ----------
+// 14 jours à partir du lundi d'une grande semaine : travail lun mar, repos mer jeu, travail ven sam dim,
+// puis repos lun mar, travail mer jeu, repos ven sam dim.
+const CYCLE_WORK = [1, 1, 0, 0, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0];
+const cycleRef = () => { const v = localStorage.getItem(CYCLE_KEY); return /^\d{4}-\d\d-\d\d$/.test(v || '') ? v : null; };
+function isWorkday(n, ref = cycleRef()) {
+  if (!ref) return false;
+  return CYCLE_WORK[(((n - dayNum(ref)) % 14) + 14) % 14] === 1;
+}
+
+// ---------- prochaine course ----------
+const keyOfNum = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+const weekdayOf = (n) => (n + 3) % 7; // 0 = lundi (le 1er janvier 1970 était un jeudi)
+const runDay = (r) => dayNum(r.start.slice(0, 10));
+const RUNS_PER_WEEK = 4;
+
+// Règles (à ajuster) : 3 à 4 courses par semaine (lundi-dimanche), 1 fractionné, éventuellement 1 seuil/tempo, le reste en
+// endurance fondamentale ; pas deux séances dures de suite ; au moins 48 h entre deux séances dures ; pas de séance dure
+// un jour travaillé. Cherche le premier jour possible à partir d'aujourd'hui (demain si une course est déjà faite aujourd'hui).
+// -> { day, type, reasons: [texte], ref: course de référence ou null }
+function nextRun(list, today, workday = (n) => isWorkday(n)) {
+  const past = list.filter((r) => runDay(r) <= today).sort((a, b) => (a.start < b.start ? 1 : -1));
+  for (let n = today; n < today + 7; n++) {
+    if (past.some((r) => runDay(r) === n)) continue;
+    const monday = n - weekdayOf(n);
+    const week = past.filter((r) => runDay(r) >= monday);
+    if (week.length >= RUNS_PER_WEEK) continue;
+    const lastHard = past.find(isHard);
+    const reasons = [];
+    let canHard = true;
+    if (past[0] && isHard(past[0])) { canHard = false; reasons.push('dernière course dure : pas deux séances dures de suite'); }
+    else if (lastHard && n - runDay(lastHard) < 2) { canHard = false; reasons.push('moins de 48 h depuis la dernière séance dure'); }
+    if (workday(n)) { canHard = false; reasons.push('jour travaillé : pas de séance dure'); }
+    const done = (t) => week.some((r) => runType(r) === t);
+    if (canHard && !done('frac')) return { day: n, type: 'frac', reasons: ['fractionné de la semaine pas encore fait'], ref: pickInterval(past) };
+    if (canHard && !done('tempo') && week.length < RUNS_PER_WEEK - 1) {
+      return { day: n, type: 'tempo', reasons: ['fractionné fait cette semaine : place pour une séance au seuil'], ref: past.find((r) => runType(r) === 'tempo') || null };
+    }
+    return { day: n, type: 'ef', reasons: reasons.length ? reasons : ['séances rapides de la semaine déjà faites'], ref: past.find((r) => runType(r) === 'ef') || null };
+  }
+  return null;
+}
+
+// fractionné à refaire : parmi ceux des 6 dernières semaines, celui fait le moins récemment (rotation)
+function pickInterval(past) {
+  if (!past.length) return null;
+  const recent = past.filter((r) => runType(r) === 'frac' && runDay(r) >= runDay(past[0]) - 42);
+  const last = new Map();
+  for (const r of recent) if (!last.has(workoutKey(r))) last.set(workoutKey(r), r); // past est du plus récent au plus ancien
+  return [...last.values()].pop() || null;
+}
+
+// conseil d'allure pour refaire une séance, d'après le ressenti de la dernière fois
+function paceAdvice(r) {
+  const pace = r.reps ? r.reps.paceSecKm : r.paceSecKm;
+  if (!pace) return null;
+  const effort = runEffort(r);
+  if (effort == null) return { pace, text: "Pas de ressenti noté la dernière fois : garde la même allure." };
+  if (effort >= 9 || (r.feel != null && r.feel <= 25)) return { pace, text: 'Ressenti ' + fmtNum(effort) + '/10 la dernière fois : garde la même allure.' };
+  return { pace: pace - 2, text: 'Ressenti ' + fmtNum(effort) + '/10 la dernière fois : 2 s/km plus vite.' };
+}
+
+// ---------- affichage ----------
+const paceText = (s) => (s ? Math.floor(s / 60) + "'" + String(Math.round(s % 60)).padStart(2, '0') + '/km' : '—');
+const kmText = (km) => fmtNum(Math.round(km * 10) / 10) + ' km';
+const dayLabel = (n, today) => {
+  if (n === today) return "Aujourd'hui";
+  if (n === today + 1) return 'Demain';
+  const s = new Date(n * 864e5).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+const runSummary = (r) => [kmText(r.km), paceText(r.paceSecKm), r.hrAvg && r.hrAvg + ' bpm', runEffort(r) != null && 'effort ' + fmtNum(runEffort(r)) + '/10'].filter(Boolean).join(' · ');
+
+// 7 derniers jours, musculation et course, du plus récent au plus ancien
+function recapCard() {
+  const today = dayNum(dayKeyOf(Date.now()));
+  const items = [
+    ...finishedSessions().map((s) => ({ n: dayNum(dayKeyOf(s.start)), t: s.start, sport: 'Muscu', name: s.name, detail: s.exercises.length + ' exercice' + (s.exercises.length > 1 ? 's' : '') + ' · ' + fmtClock((s.end - s.start) / 1000), open: () => viewSession(s.id) })),
+    ...runs.list.map((r) => ({ n: runDay(r), t: r.start, sport: 'Course', name: runLabel(r) || RUN_TYPE_LABEL[runType(r)], detail: (runLabel(r) ? RUN_TYPE_LABEL[runType(r)] + ' · ' : '') + runSummary(r), note: r.note })),
+  ].filter((x) => x.n > today - 7 && x.n <= today);
+  const card = h('div', { class: 'card' });
+  if (!items.length) { card.append(h('p', { class: 'muted' }, 'Aucune séance ces 7 derniers jours.')); return card; }
+  const days = [...new Set(items.map((x) => x.n))].sort((a, b) => b - a);
+  const nRun = items.filter((x) => x.sport === 'Course').length, nStr = items.length - nRun;
+  card.append(h('p', { class: 'muted' }, nStr + ' séance' + (nStr > 1 ? 's' : '') + ' de muscu · ' + nRun + ' course' + (nRun > 1 ? 's' : '')));
+  for (const n of days) {
+    card.append(h('div', { class: 'recap-day' }, dayLabel(n, today)));
+    for (const x of items.filter((i) => i.n === n).sort((a, b) => (a.t < b.t ? -1 : 1))) {
+      card.append(h('div', { class: 'recap-item' + (x.open ? ' tap' : ''), onclick: x.open },
+        h('span', { class: 'tag recap-sport ' + (x.sport === 'Course' ? 'is-run' : 'is-str') }, x.sport),
+        h('div', { class: 'grow' }, h('b', {}, x.name), h('div', { class: 'muted small' }, x.detail), x.note && h('div', { class: 'muted small' }, '« ' + x.note + ' »'))));
+    }
+  }
+  return card;
+}
+
+function runSuggestionCard() {
+  const card = h('div', { class: 'card' }, h('b', {}, 'Prochaine course'));
+  if (!runs.list.length) {
+    card.append(h('p', { class: 'muted' }, sync.on ? 'Aucune course reçue pour le moment.' : 'Active la synchronisation (Réglages) pour recevoir tes courses Garmin.'));
+    return card;
+  }
+  const today = dayNum(dayKeyOf(Date.now()));
+  const s = nextRun(runs.list, today);
+  if (!s) { card.append(h('p', { class: 'muted' }, 'Semaine complète : repos jusqu\'à lundi.')); return card; }
+  const name = s.type === 'frac' && s.ref ? 'Fractionné · ' + workoutKey(s.ref) : RUN_TYPE_LABEL[s.type];
+  card.append(h('div', { class: 'eyebrow' }, dayLabel(s.day, today)), h('div', { class: 'run-next' }, name));
+  if (s.type === 'ef') {
+    const efs = runs.list.filter((r) => runType(r) === 'ef').sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 5);
+    const mins = efs.length ? Math.round(efs.map((r) => r.durationSec).sort((a, b) => a - b)[Math.floor(efs.length / 2)] / 60) : null;
+    card.append(h('p', { class: 'muted' }, 'En zone 2, facile' + (mins ? ', environ ' + mins + ' min (comme tes derniers footings)' : '') + '.'));
+  } else if (s.ref) {
+    const adv = paceAdvice(s.ref);
+    card.append(h('p', { class: 'muted' }, 'Dernière fois (' + dayLabel(runDay(s.ref), today).toLowerCase() + ') : ' + (s.ref.reps ? s.ref.reps.n + ' blocs à ' + paceText(s.ref.reps.paceSecKm) : runSummary(s.ref)) + '.'));
+    if (adv) card.append(h('p', {}, 'Objectif : ', h('b', {}, paceText(adv.pace)), h('span', { class: 'muted small' }, '  ' + adv.text)));
+  } else if (s.type === 'tempo') {
+    card.append(h('p', { class: 'muted' }, 'Par exemple 3 × 10 min à ton allure seuil, 2 min de récupération. Titre conseillé dans Garmin : « … - Seuil 3x10 ».'));
+  }
+  card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + s.reasons.join(' ; ') + '.'));
+  const monday = today - weekdayOf(today);
+  const wk = runs.list.filter((r) => runDay(r) >= monday && runDay(r) <= today).length;
+  card.append(h('p', { class: 'muted small' }, 'Cette semaine : ' + wk + ' course' + (wk > 1 ? 's' : '') + ' sur 3 à 4.' + (cycleRef() ? '' : ' Cycle de travail non réglé (Réglages).')));
+  return card;
+}
+
+// carte des Réglages : courses reçues et cycle de travail
+function runSettingsCard() {
+  const ref = cycleRef();
+  const input = h('input', { type: 'date', value: ref || '', 'aria-label': "Premier jour d'une grande semaine" });
+  const today = dayNum(dayKeyOf(Date.now()));
+  return h('div', { class: 'card' },
+    h('p', { class: 'muted' }, runs.list.length ? runs.list.length + ' courses reçues' + (runs.updatedAt ? ', mises à jour le ' + fmtDate(Date.parse(runs.updatedAt)) : '') + '.' : 'Aucune course reçue (elles arrivent avec la synchronisation).'),
+    h('p', { class: 'muted' }, "Cycle 2/2/3 : choisis le lundi d'une grande semaine (5 jours travaillés). Aucune séance dure n'est proposée un jour travaillé. Ce réglage reste sur cet appareil."),
+    h('label', { class: 'field' }, h('span', { class: 'muted' }, 'Lundi de grande semaine'), input),
+    ref && h('p', { class: 'muted small' }, "Aujourd'hui : " + (isWorkday(today) ? 'jour travaillé' : 'repos') + ' · demain : ' + (isWorkday(today + 1) ? 'jour travaillé' : 'repos') + '.'),
+    h('button', { class: 'btn primary wide', onclick: () => {
+      if (input.value && weekdayOf(dayNum(input.value)) !== 0) return toast('Choisis un lundi');
+      try { if (input.value) localStorage.setItem(CYCLE_KEY, input.value); else localStorage.removeItem(CYCLE_KEY); } catch (e) {}
+      toast(input.value ? 'Cycle enregistré' : 'Cycle effacé');
+      refreshView();
+    } }, 'Enregistrer le cycle'));
+}
+
+runs.load();
