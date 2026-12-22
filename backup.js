@@ -116,45 +116,68 @@ async function importData(file) {
   syncSoon();
 }
 
+// rubriques dépliées, gardées quand l'écran se redessine (synchro, enregistrement)
+const settingsOpen = new Set();
+function openSetting(id) { settingsOpen.add(id); showTab('reglages'); }
+
+// Une rubrique repliable : titre, valeur actuelle (relue après chaque geste dans la rubrique), contenu
+function settingRow(id, title, value, ...content) {
+  const val = h('span', { class: 'muted set-v' }, value());
+  const row = h('details', { class: 'set' },
+    h('summary', {}, h('span', { class: 'grow' }, title), val, h('span', { class: 'set-c', 'aria-hidden': 'true' }, '›')),
+    content);
+  row.open = settingsOpen.has(id);
+  row.addEventListener('toggle', () => (row.open ? settingsOpen.add(id) : settingsOpen.delete(id)));
+  const update = () => { val.textContent = value(); };
+  row.addEventListener('click', update);
+  row.addEventListener('input', update);
+  return row;
+}
+
+function backupCard() {
+  const d = store.data;
+  const picker = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importData(f); } });
+  const persistLine = h('p', { class: 'muted small' });
+  if (navigator.storage && navigator.storage.persisted) {
+    navigator.storage.persisted().then((p) => (persistLine.textContent = 'Stockage protégé par le navigateur : ' + (p ? 'oui.' : 'non garanti.')));
+  }
+  return h('div', { class: 'card' },
+    h('p', { class: 'muted' }, d.sessions.filter((s) => s.end).length + ' séance(s) · ' + d.templates.length + ' modèle(s)'),
+    h('p', { class: 'muted' }, sync.on
+      ? 'La synchronisation garde déjà une copie de tes données. Un export est une sécurité en plus.'
+      : 'Tes données sont uniquement sur cet appareil : exporte-les régulièrement.'),
+    h('button', { class: 'btn primary wide', onclick: exportData }, 'Exporter mes données'),
+    h('button', { class: 'btn wide', onclick: () => picker.click() }, 'Importer un fichier'),
+    picker,
+    h('p', { class: 'muted small' }, "Sur iPhone, choisis « Enregistrer dans Fichiers » (iCloud Drive). L'import fusionne sans rien effacer."),
+    persistLine);
+}
+
 function renderSettings(root) {
   const d = store.data;
-  const finished = d.sessions.filter((s) => s.end).length;
-  const picker = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importData(f); } });
-  const persistLine = h('p', { class: 'muted' });
-  if (navigator.storage && navigator.storage.persisted) {
-    navigator.storage.persisted().then((p) => (persistLine.textContent = p ? 'Stockage protégé par le navigateur : oui.' : 'Stockage protégé par le navigateur : non garanti. Fais des sauvegardes régulières.'));
-  }
-
   root.replaceChildren(h('div', { class: 'pad' },
     h('h1', {}, 'Réglages'),
-    h('h2', {}, 'Sauvegarde'),
-    h('div', { class: 'card' },
-      h('p', { class: 'muted' }, finished + ' séance(s) · ' + d.templates.length + ' modèle(s)'),
-      h('p', { class: 'muted' }, d.lastExport ? 'Dernier export : ' + fmtDate(d.lastExport) : "Jamais exporté."),
-      h('button', { class: 'btn primary wide', onclick: exportData }, 'Exporter mes données'),
-      h('button', { class: 'btn wide', onclick: () => picker.click() }, 'Importer un fichier'),
-      picker,
-      h('p', { class: 'muted' }, "Les données restent sur cet appareil. Exporte régulièrement : sur iPhone, choisis « Enregistrer dans Fichiers » (iCloud Drive). L'import fusionne sans rien effacer.")),
-    persistLine,
     h('h2', {}, 'Synchronisation'),
     renderSyncCard(),
-    h('h2', {}, 'Course à pied'),
-    runSettingsCard(),
-    h('h2', {}, 'Mes exercices'),
-    customListCard(),
-    h('h2', {}, 'Matériel'),
-    gearCard(),
-    h('h2', {}, 'Échauffement'),
-    warmupCard(),
-    h('h2', {}, 'À propos'),
-    h('p', { class: 'muted' }, "Bibliothèque d'exercices : free-exercise-db (domaine public).")));
+    h('h2', {}, 'Course'),
+    h('div', { class: 'card setlist' },
+      settingRow('course', 'Cycle de travail', () => (cycleRef() ? 'Réglé' : 'Non réglé'), runSettingsCard())),
+    h('h2', {}, 'Muscu'),
+    h('div', { class: 'card setlist' },
+      settingRow('materiel', 'Matériel', () => 'Barre ' + fmtNum(d.gear.bar) + ' kg', gearCard()),
+      settingRow('echauffement', 'Échauffement', () => (d.gear.warmup ? d.gear.warmup + ' série' + (d.gear.warmup > 1 ? 's' : '') : 'Auto'), warmupCard()),
+      settingRow('exercices', 'Mes exercices', () => String(d.customExercises.length || 'Aucun'), customListCard())),
+    h('h2', {}, 'Données'),
+    h('div', { class: 'card setlist' },
+      settingRow('sauvegarde', 'Sauvegarde', () => (d.lastExport ? shortDate(d.lastExport) : 'Jamais exporté'), backupCard())),
+    h('p', { class: 'muted small set-about' }, "Bibliothèque d'exercices : free-exercise-db (domaine public).")));
 }
 
 function backupReminder() {
   if (!store.saveOk) {
     return h('div', { class: 'card banner alert' },
       h('div', { class: 'grow' }, h('b', {}, 'Stockage plein'), h('div', { class: 'muted small' }, 'Tes dernières modifications ne sont pas enregistrées sur cet appareil. Exporte tes données tout de suite.')),
-      h('button', { class: 'btn', onclick: () => showTab('reglages') }, 'Réglages'));
+      h('button', { class: 'btn', onclick: () => openSetting('sauvegarde') }, 'Sauvegarder'));
   }
   const d = store.data;
   const finished = d.sessions.filter((s) => s.end).length;
@@ -162,6 +185,6 @@ function backupReminder() {
   // la synchronisation tient lieu de sauvegarde tant qu'elle fonctionne
   if (sync.on && sync.cfg.lastSync && !sync.cfg.lastError && Date.now() - sync.cfg.lastSync < 14 * 864e5) return null;
   return finished > 0 && stale
-    ? h('div', { class: 'card banner' }, h('div', { class: 'grow muted' }, 'Pense à sauvegarder tes données.'), h('button', { class: 'btn', onclick: () => showTab('reglages') }, 'Réglages'))
+    ? h('div', { class: 'card banner' }, h('div', { class: 'grow muted' }, 'Pense à sauvegarder tes données.'), h('button', { class: 'btn', onclick: () => openSetting('sauvegarde') }, 'Sauvegarder'))
     : null;
 }

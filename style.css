@@ -389,3 +389,15 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .bar.now .bar-f { opacity: 1; }
 .bar-d { height: 16px; font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
 .run-row { cursor: pointer; padding: 11px 0; margin-top: 0; }
+.setlist { padding: 0 16px; }
+.set + .set { border-top: 1px solid var(--line); }
+.set > summary { display: flex; align-items: center; gap: 8px; min-height: 48px; cursor: pointer; list-style: none; }
+.set > summary::-webkit-details-marker { display: none; }
+.set-v { text-align: right; }
+.set-c { color: var(--muted); font-size: 1.3rem; line-height: 1; transition: transform .25s var(--ease-out); }
+.set[open] > summary { font-weight: 600; }
+.set[open] > summary .set-v { font-weight: 400; }
+.set[open] .set-c { transform: rotate(90deg); }
+.set > .card { margin: 0 0 14px; padding: 0; background: none; box-shadow: none; border: 0; }
+.set-about { margin: 22px 4px; }
+@media (prefers-reduced-motion: reduce) { .set-c { transition: none; } }
