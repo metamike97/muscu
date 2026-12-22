@@ -1,14 +1,14 @@
 // Point d'entrée : onglets et affichage.
-let currentTab = 'seances';
+let currentTab = 'aujourdhui';
 
 function refreshView() {
   const view = document.getElementById('view');
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === currentTab));
-  if (currentTab === 'seances') renderHome(view);
+  if (currentTab === 'aujourdhui') renderToday(view);
+  else if (currentTab === 'muscu') renderMuscu(view);
   else if (currentTab === 'calendrier') renderCalendar(view);
   else if (currentTab === 'progres') renderProgressTab(view);
-  else if (currentTab === 'reglages') renderSettings(view);
-  else mountLibrary(view);
+  else renderSettings(view);
 }
 
 function showTab(name) {

@@ -88,29 +88,42 @@ function weekStrip(history) {
     tile(vol >= 1000 ? fmtNum(Math.round(vol / 100) / 10) + ' t' : Math.round(vol) + ' kg', 'soulevés sur 7 jours'));
 }
 
-function renderHome(root) {
-  const d = store.data;
-  const active = d.activeId && sessionById(d.activeId);
-  const history = d.sessions.filter((s) => s.end).sort((a, b) => b.start - a.start);
-  const today = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const exCount = (n) => n + ' exercice' + (n > 1 ? 's' : '');
+const exCountText = (n) => n + ' exercice' + (n > 1 ? 's' : '');
 
+// carte « Séance en cours » (onglets Aujourd'hui et Muscu)
+function activeBanner() {
+  const active = store.data.activeId && sessionById(store.data.activeId);
+  return active && h('div', { class: 'card banner' },
+    h('div', { class: 'grow' }, h('b', {}, 'Séance en cours'), h('div', { class: 'muted' }, active.name + ' · commencée ' + fmtDate(active.start))),
+    h('button', { class: 'btn primary', onclick: () => openSession(active.id) }, 'Reprendre'));
+}
+
+// Onglet Aujourd'hui : quoi faire maintenant, puis les 7 derniers jours
+function renderToday(root) {
+  const today = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   root.replaceChildren(h('div', { class: 'pad' },
     h('div', { class: 'eyebrow' }, today.charAt(0).toUpperCase() + today.slice(1)),
-    h('h1', {}, 'Séances'),
-    history.length > 0 && weekStrip(history),
+    h('h1', {}, "Aujourd'hui"),
     backupReminder(),
-
-    active && h('div', { class: 'card banner' },
-      h('div', { class: 'grow' }, h('b', {}, 'Séance en cours'), h('div', { class: 'muted' }, active.name + ' · commencée ' + fmtDate(active.start))),
-      h('button', { class: 'btn primary', onclick: () => openSession(active.id) }, 'Reprendre')),
-
-    h('h2', {}, '7 derniers jours'),
-    recapCard(),
+    activeBanner(),
     h('h2', {}, 'Prochaines séances'),
-    suggestionCard(groupStats(), history.length),
     runSuggestionCard(),
+    suggestionCard(groupStats(), finishedSessions().length),
+    h('h2', {}, '7 derniers jours'),
+    recapCard()));
+}
 
+// Onglet Muscu : démarrer une séance, modèles, récupération, bibliothèque d'exercices
+function renderMuscu(root) {
+  const d = store.data;
+  const active = d.activeId && sessionById(d.activeId);
+  const history = finishedSessions();
+  const stats = groupStats();
+
+  root.replaceChildren(h('div', { class: 'pad' },
+    h('h1', {}, 'Muscu'),
+    history.length > 0 && weekStrip(history),
+    activeBanner(),
     !active && h('button', { class: 'btn primary wide', onclick: () => startSession(null) }, '+ Séance libre'),
 
     h('h2', {}, 'Modèles'),
@@ -119,12 +132,24 @@ function renderHome(root) {
       templateMap(t, { size: 'mini' }),
       h('div', { class: 'grow' },
         h('b', {}, t.name),
-        h('div', { class: 'muted' }, exCount(t.exercises.length) + (templateGroups(t).length ? ' · ' + groupLabels(templateGroups(t)) : '')),
+        h('div', { class: 'muted' }, exCountText(t.exercises.length) + (templateGroups(t).length ? ' · ' + groupLabels(templateGroups(t)) : '')),
         h('div', { class: 'row end' },
           h('button', { class: 'btn sm', onclick: () => editTemplate(t.id) }, 'Modifier'),
           !active && h('button', { class: 'btn sm primary', onclick: () => startSession(fromTemplate(t)) }, 'Démarrer'))))),
     h('button', { class: 'btn wide', onclick: () => editTemplate(null) }, '+ Nouveau modèle'),
 
+    h('h2', {}, 'Exercices'),
+    h('button', { class: 'btn wide', onclick: openLibrary }, "Bibliothèque d'exercices"),
+
+    h('h2', {}, 'Récupération et volume'),
+    recoveryCard(stats),
+    weeklyCard(stats)));
+}
+
+// toutes les séances de muscu terminées, de la plus récente à la plus ancienne (onglet Calendrier)
+function historyList() {
+  const history = finishedSessions().sort((a, b) => b.start - a.start);
+  return [
     h('h2', {}, 'Historique'),
     history.length === 0 && h('p', { class: 'muted' }, 'Aucune séance terminée pour le moment.'),
     history.map((s) => h('div', { class: 'card tap media', onclick: () => viewSession(s.id) },
@@ -132,10 +157,9 @@ function renderHome(root) {
       h('div', { class: 'grow' },
         h('div', { class: 'row between' }, h('b', {}, s.name), h('span', { class: 'muted' }, fmtDate(s.start))),
         h('div', { class: 'muted' },
-          exCount(s.exercises.length) + ' · ' + Math.round(volume(s)) + ' kg de volume · ' + fmtClock((s.end - s.start) / 1000) +
+          exCountText(s.exercises.length) + ' · ' + Math.round(volume(s)) + ' kg de volume · ' + fmtClock((s.end - s.start) / 1000) +
           (s.note || s.exercises.some((e) => e.note) ? ' · 📝' : '')),
-        sessionMuscles(s).length > 0 && h('div', { class: 'muted small' }, groupLabels(sessionMuscles(s))))))),
-  );
+        sessionMuscles(s).length > 0 && h('div', { class: 'muted small' }, groupLabels(sessionMuscles(s))))))];
 }
 
 // ---------- Modèles ----------

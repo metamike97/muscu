@@ -156,6 +156,12 @@ function mountLibrary(root, { onPick, title, onClose } = {}) {
   }
 }
 
+// Bibliothèque en plein écran, pour consulter et modifier les exercices (onglet Muscu)
+function openLibrary() {
+  const ov = overlay();
+  mountLibrary(ov.el, { title: 'Exercices', onClose: () => ov.close() });
+}
+
 // Ouvre le sélecteur plein écran ; onPick(exId) est appelé à chaque exercice touché
 function pickExercise(onPick) {
   const ov = overlay();

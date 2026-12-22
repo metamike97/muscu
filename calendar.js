@@ -122,21 +122,17 @@ function renderCalendar(root) {
         h('div', { class: 'muted small' }, s.exercises.length + ' exercice' + (s.exercises.length > 1 ? 's' : '') + ' · ' + Math.round(volume(s)) + ' kg de volume'))));
   }
 
-  const stats = groupStats();
-
   root.replaceChildren(h('div', { class: 'pad' },
     h('h1', {}, 'Calendrier'),
     nav, grid, legend, detail,
-    suggestionCard(stats, sessions.length),
-    recoveryCard(stats),
-    weeklyCard(stats)));
+    historyList()));
 }
 
 // ---------- prochaine séance suggérée ----------
 
 function suggestionCard(stats, nSessions) {
   const active = !!store.data.activeId;
-  const card = h('div', { class: 'card' }, h('b', {}, 'Prochaine séance suggérée'));
+  const card = h('div', { class: 'card' }, h('b', {}, 'Prochaine muscu'));
   if (!nSessions) { card.append(h('p', { class: 'muted' }, 'Termine ta première séance pour recevoir des suggestions.')); return card; }
 
   const prio = MUSCLE_IDS.map((id) => ({ id, days: stats[id].days, score: groupPriority(stats[id]) }))
@@ -155,7 +151,7 @@ function suggestionCard(stats, nSessions) {
 
   if (active) card.append(h('p', { class: 'muted small' }, 'Termine ou abandonne la séance en cours pour en démarrer une autre.'));
   else card.append(
-    best && h('button', { class: 'btn primary wide', onclick: () => startSession(fromTemplate(best.t)) }, 'Démarrer « ' + best.t.name + ' »'),
+    best ? h('button', { class: 'btn primary wide', onclick: () => startSession(fromTemplate(best.t)) }, 'Démarrer « ' + best.t.name + ' »') : '',
     h('button', { class: 'btn wide', onclick: () => startSession({ name: 'Séance libre', templateId: null, muscles: prio.map((g) => g.id), exercises: [] }) }, 'Séance libre sur ces groupes'));
   return card;
 }
