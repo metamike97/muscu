@@ -3,7 +3,7 @@ let currentTab = 'aujourdhui';
 
 function refreshView() {
   const view = document.getElementById('view');
-  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === currentTab));
+  document.querySelectorAll('#tabs button').forEach((b) => { const on = b.dataset.tab === currentTab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (currentTab === 'aujourdhui') renderToday(view);
   else if (currentTab === 'muscu') renderMuscu(view);
   else if (currentTab === 'calendrier') renderCalendar(view);
