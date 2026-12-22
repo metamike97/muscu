@@ -30,7 +30,8 @@ const fmtFullDate = (t) => new Date(t).toLocaleDateString('fr-FR', { weekday: 's
 
 // points : [{ t (ms), v (nombre), tip: [lignes de détail] }] triés par t
 // minStep : plus petit écart entre deux graduations (1 pour des valeurs entières comme les répétitions)
-function lineChart(host, { points, label, unit = '', fmtVal, fmtTick = fmtTickDefault, minStep = 0 }) {
+// gap : au-delà de cet écart (ms) entre deux points, la courbe s'interrompt au lieu de relier une période sans données
+function lineChart(host, { points, label, unit = '', fmtVal, fmtTick = fmtTickDefault, minStep = 0, gap = Infinity }) {
   host.classList.add('chart');
   const holder = h('div', { class: 'ch-holder' });
   const tip = h('div', { class: 'ch-tip', hidden: true });
@@ -75,9 +76,13 @@ function lineChart(host, { points, label, unit = '', fmtVal, fmtTick = fmtTickDe
 
     // courbe + aire (10 %)
     if (n > 1) {
-      const d = points.map((p, i) => (i ? 'L' : 'M') + X(p.t).toFixed(1) + ',' + Y(p.v).toFixed(1)).join('');
-      svg.append(svgEl('path', { class: 'ch-area', d: d + `L${X(ts[n - 1]).toFixed(1)},${base}L${X(ts[0]).toFixed(1)},${base}Z` }));
-      svg.append(svgEl('path', { class: 'ch-line', d }));
+      const parts = [];
+      points.forEach((p, i) => { if (!i || p.t - ts[i - 1] > gap) parts.push([]); parts[parts.length - 1].push(p); });
+      for (const part of parts.filter((x) => x.length > 1)) {
+        const d = part.map((p, i) => (i ? 'L' : 'M') + X(p.t).toFixed(1) + ',' + Y(p.v).toFixed(1)).join('');
+        svg.append(svgEl('path', { class: 'ch-area', d: d + `L${X(part[part.length - 1].t).toFixed(1)},${base}L${X(part[0].t).toFixed(1)},${base}Z` }));
+        svg.append(svgEl('path', { class: 'ch-line', d }));
+      }
     }
     // marqueurs (anneau de la couleur de fond, puis point) ; si trop dense, seulement le dernier
     points.forEach((p, i) => {

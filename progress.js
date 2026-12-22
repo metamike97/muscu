@@ -26,7 +26,8 @@ function exHistory(exId) {
 
 // ---------- liste ----------
 
-let progressView = 'exos'; // 'exos' | 'records' | 'poids'
+let progressSport = 'course'; // 'course' | 'muscu' | 'poids'
+let progressView = 'exos'; // dans Muscu : 'exos' | 'records'
 
 // Les trois mouvements de base, avec leurs variantes qui comptent pour le même record
 // (barre hexagonale comprise ; le soulevé de terre roumain ou jambes tendues n'en fait pas partie).
@@ -57,18 +58,19 @@ function big3Card() {
     total > 0 && h('div', { class: 'big3-total muted small' }, 'Total des trois : ', h('b', {}, fmtNum(round1(total)) + ' kg')));
 }
 
-// Onglet Progrès : Exercices (graphiques), Records, Poids de corps
+// Onglet Progrès : Course, Muscu (exercices et records) ou Poids de corps
 function renderProgressTab(root) {
   const content = h('div');
-  const views = [['exos', 'Exercices'], ['records', 'Records'], ['poids', 'Poids']];
-  root.replaceChildren(h('div', { class: 'pad' },
+  const seg = (views, value, set) => h('div', { class: 'seg' }, views.map(([k, l]) => h('button', { class: 'seg-b' + (value === k ? ' on' : ''), 'aria-pressed': String(value === k), onclick: () => { set(k); renderProgressTab(root); } }, l)));
+  const muscu = progressSport === 'muscu';
+  root.replaceChildren(h('div', { class: 'pad' }, [
     h('h1', {}, 'Progrès'),
-    h('h2', {}, '🏆 Records principaux'),
-    big3Card(),
-    h('div', { class: 'seg' }, views.map(([k, l]) => h('button', { class: 'seg-b' + (progressView === k ? ' on' : ''), onclick: () => { progressView = k; renderProgressTab(root); } }, l))),
-    content));
-  if (progressView === 'records') renderRecordsList(content);
-  else if (progressView === 'poids') renderWeight(content);
+    seg([['course', 'Course'], ['muscu', 'Muscu'], ['poids', 'Poids']], progressSport, (k) => { progressSport = k; }),
+    muscu && [h('h2', {}, '🏆 Records principaux'), big3Card(), seg([['exos', 'Exercices'], ['records', 'Records']], progressView, (k) => { progressView = k; })],
+    content]));
+  if (progressSport === 'course') renderRunProgress(content);
+  else if (!muscu) renderWeight(content);
+  else if (progressView === 'records') renderRecordsList(content);
   else renderProgressList(content);
 }
 

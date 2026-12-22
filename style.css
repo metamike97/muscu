@@ -382,3 +382,10 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .run-next { font-family: var(--round); font-size: 1.15rem; font-weight: 700; margin: 2px 0 6px; }
 .recap-item.run-line { min-height: 0; padding: 4px 0 0; }
 .run-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bars { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; align-items: end; margin: 10px 0 4px; }
+.bar { display: flex; flex-direction: column; align-items: center; min-width: 0; }
+.bar-v { font-size: 0.72rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.bar-f { width: 100%; min-height: 2px; background: var(--series-1); opacity: 0.45; border-radius: 4px 4px 0 0; }
+.bar.now .bar-f { opacity: 1; }
+.bar-d { height: 16px; font-size: 0.68rem; color: var(--muted); white-space: nowrap; }
+.run-row { cursor: pointer; padding: 11px 0; margin-top: 0; }

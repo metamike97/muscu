@@ -19,7 +19,7 @@ const ctx = vm.createContext({
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js', 'calendar.js', 'runs.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -162,5 +162,20 @@ assert.equal(cs(lastEf, {}, '2030-01-14', () => true), null, 'séance dure un jo
 assert.equal(cs(lastEf, { type: 'ef' }, '2030-01-14', () => true).type, 'ef', 'footing un jour travaillé : accepté');
 assert.equal(cs([frac('2030-01-13')], { basedOnRunId: '2030-01-13T10:00' }, '2030-01-14'), null, 'deux séances dures de suite : refusée');
 assert.equal(run('cleanSuggestion')({ type: 'sprint', forDate: '2030-01-14', title: 'x' }), null, 'type inconnu refusé');
+
+// Progrès > Course
+const E = (day, pace, zonesSec = [600, 1800, 100, 0, 0], x = {}) => R(day + 'T10:00', 'Ville Course à pied', { paceSecKm: pace, hrAvg: 145, zonesSec, ...x });
+const wk = run('weeklyKm')([E('2030-01-07', 360), E('2030-01-13', 360), E('2030-01-14', 360)], dayNum('2030-01-16'), 3);
+assert.deepEqual([...wk].map((w) => w.km), [0, 16, 8], 'semaines du lundi au dimanche, semaine vide comprise');
+const easy = run('cleanEasyRuns')([E('2030-01-01', 380), E('2030-01-02', 360), E('2030-01-03', 370), E('2030-01-04', 400), E('2030-01-05', 300, [0, 600, 1800, 0, 0]), E('2030-01-06', 300, null), E('2030-01-07', 300, undefined, { km: 4 })]);
+assert.equal(easy.length, 4, 'trop intense, sans zones ou trop courte : écartée');
+assert.equal(run('easyLevel')(easy, dayNum('2030-01-10')).pace, 370, 'moyenne des 3 meilleures');
+assert.equal(run('easyLevel')(easy, dayNum('2030-02-14')), null, 'moins de 2 sorties sur 6 semaines');
+const I = (m, paceSecKm, name = '10x' + m) => R('2030-01-10T10:00', 'Ville - ' + name, { reps: { n: 10, m, paceSecKm } });
+assert.equal(run('measuredIntervals')([I(400, 230), I(34, 888), I(101, 296)]).length, 1, 'blocs de 30/30 écartés');
+assert.equal(run('measuredIntervals')([I(567, 212, "3'-2'-1'")]).length, 0, 'pyramide écartée');
+const long = run('measuredIntervals')([I(1000, 252, '5x2000')])[0].reps;
+assert.deepEqual([long.n, long.m, long.paceSecKm], [5, 2000, 252], 'tours automatiques de 1 km regroupés');
+assert.equal(run('measuredIntervals')([I(982, 244, '4x4')])[0].reps.m, 982, 'durée dans le titre : longueur mesurée');
 
 console.log('OK : toutes les vérifications passent');
