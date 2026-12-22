@@ -244,13 +244,18 @@ th, td { padding: 6px 4px; border-top: 1px solid var(--line); font-variant-numer
 .cal-day.today .cal-n { font-weight: 700; color: var(--accent); }
 .cal-day.sel { background: var(--bg); box-shadow: inset 0 0 0 2px var(--accent); }
 .cal-n { font-size: 0.85rem; line-height: 1; }
-.cal-dots { display: grid; grid-template-columns: 9px 9px; grid-template-rows: 9px 9px; gap: 3px; }
-.cd { width: 9px; height: 9px; border-radius: 50%; }
+.cal-dots { display: grid; grid-template-columns: 8px 8px; grid-template-rows: 8px 8px; gap: 2px; }
+.cd { width: 8px; height: 8px; border-radius: 50%; }
 .cd:not(.on) { visibility: hidden; }
+.cal-run { display: inline-block; width: 20px; height: 3px; border-radius: 2px; vertical-align: middle; }
+.cal-run.on { background: var(--text); }
+.cal-day.work:not(.sel) { background: color-mix(in srgb, var(--card), var(--text) 15%); }
+.cal-key-work { display: inline-block; width: 14px; height: 14px; border-radius: 4px; background: color-mix(in srgb, var(--card), var(--text) 15%); vertical-align: middle; }
 .cal-empty { aspect-ratio: 1 / 1.05; }
 .cal-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 10px 0 4px; }
 .cal-legend > div { flex-basis: 100%; }
 .wk { display: grid; grid-template-columns: 88px 1fr 28px; align-items: center; gap: 8px; padding: 4px 0; }
+.wk.zone { grid-template-columns: 64px 1fr 56px; }
 .wk-l { font-size: 0.9rem; }
 .wk-bar { position: relative; height: 10px; background: var(--fill); border-radius: 5px; overflow: hidden; }
 .wk-band { position: absolute; left: 50%; right: 0; top: 0; bottom: 0; background: var(--line); }
@@ -375,3 +380,5 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .recap-sport.is-run { background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .recap-sport.is-str { background: var(--accent-soft); }
 .run-next { font-family: var(--round); font-size: 1.15rem; font-weight: 700; margin: 2px 0 6px; }
+.recap-item.run-line { min-height: 0; padding: 4px 0 0; }
+.run-note { white-space: pre-wrap; overflow-wrap: anywhere; }

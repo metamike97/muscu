@@ -1,5 +1,6 @@
-// Calendrier : séances passées par jour avec leurs groupes musculaires, puis aide à l'organisation
-// (suggestion de prochaine séance, récupération par groupe, séries par semaine).
+// Calendrier : séances de muscu et courses par jour, puis historique. Contient aussi l'aide à l'organisation
+// des onglets Aujourd'hui et Muscu (suggestion, récupération par groupe, séries par semaine).
+// Un trait sous les pastilles = une course ; fond gris = jour travaillé (cycle réglé dans Réglages).
 //
 // Lecture des pastilles : chaque case jour a 4 emplacements fixes (2 × 2) — Poussée (haut gauche), Traction (haut droite),
 // Jambes (bas gauche), Abdos (bas droit). Une famille travaillée allume son emplacement : l'identité passe donc par la
@@ -75,6 +76,8 @@ function renderCalendar(root) {
     if (!byDay.has(k)) byDay.set(k, []);
     byDay.get(k).push(s);
   }
+  const runsByDay = new Map();
+  for (const r of runs.list) { const k = r.start.slice(0, 10); runsByDay.set(k, [...(runsByDay.get(k) || []), r]); }
 
   // --- navigation du mois
   const monthName = new Date(calMonth.y, calMonth.m, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
@@ -92,30 +95,39 @@ function renderCalendar(root) {
   for (let d = 1; d <= dim; d++) {
     const key = calMonth.y + '-' + p2(calMonth.m + 1) + '-' + p2(d);
     const list = byDay.get(key) || [];
+    const dayRuns = runsByDay.get(key) || [];
+    const work = isWorkday(dayNum(key));
     const fams = familiesOf([...new Set(list.flatMap(sessionMuscles))]);
     const names = list.length ? ' : ' + [...new Set(list.flatMap(sessionMuscles))].map(groupLabel).join(', ') : '';
     cells.push(h('button', {
-      class: 'cal-day' + (key === todayKey ? ' today' : '') + (key === calSelected ? ' sel' : ''),
-      'aria-label': d + ' ' + monthName + (list.length ? ', ' + list.length + ' séance' + (list.length > 1 ? 's' : '') + names : ', pas de séance'),
+      class: 'cal-day' + (key === todayKey ? ' today' : '') + (key === calSelected ? ' sel' : '') + (work ? ' work' : ''),
+      'aria-label': d + ' ' + monthName + (list.length ? ', ' + list.length + ' séance' + (list.length > 1 ? 's' : '') + ' de muscu' + names : '')
+        + (dayRuns.length ? ', ' + dayRuns.length + ' course' + (dayRuns.length > 1 ? 's' : '') + ' : ' + dayRuns.map(runName).join(', ') : '')
+        + (!list.length && !dayRuns.length ? ', pas de séance' : '') + (work ? ', jour travaillé' : ''),
       'aria-pressed': String(key === calSelected),
       onclick: () => { calSelected = key === calSelected ? null : key; renderCalendar(root); },
     }, h('span', { class: 'cal-n' }, d),
-      h('span', { class: 'cal-dots' }, MUSCLE_FAMILIES.map((f) => h('span', { class: 'cd' + (fams.includes(f.id) ? ' on f-' + f.id : '') })))));
+      h('span', { class: 'cal-dots' }, MUSCLE_FAMILIES.map((f) => h('span', { class: 'cd' + (fams.includes(f.id) ? ' on f-' + f.id : '') }))),
+      h('span', { class: 'cal-run' + (dayRuns.length ? ' on' : '') })));
   }
   const grid = h('div', { class: 'cal-grid' }, ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map((l) => h('div', { class: 'cal-wd' }, l)), cells);
 
   const legend = h('div', { class: 'cal-legend muted small' },
     MUSCLE_FAMILIES.map((f, i) => h('span', {}, h('span', { class: 'dot f-' + f.id }), ' ' + f.label)),
+    h('span', {}, h('span', { class: 'cal-run on' }), ' Course'),
+    cycleRef() && h('span', {}, h('span', { class: 'cal-key-work' }), ' Jour travaillé'),
     h('div', {}, "Chaque famille a sa place dans la case : poussée en haut à gauche, traction en haut à droite, jambes en bas à gauche, abdos en bas à droite."));
 
   // --- détail du jour
   let detail = h('p', { class: 'muted small' }, 'Touche un jour pour voir ses séances.');
   if (calSelected) {
     const list = byDay.get(calSelected) || [];
+    const dayRuns = runsByDay.get(calSelected) || [];
     const label = new Date(dayNum(calSelected) * 864e5 + 12 * 36e5).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
     detail = h('div', {},
-      h('h2', {}, label.charAt(0).toUpperCase() + label.slice(1)),
-      list.length === 0 && h('p', { class: 'muted' }, 'Aucune séance ce jour-là.'),
+      h('h2', {}, label.charAt(0).toUpperCase() + label.slice(1) + (isWorkday(dayNum(calSelected)) ? ' · jour travaillé' : '')),
+      list.length + dayRuns.length === 0 && h('p', { class: 'muted' }, 'Aucune séance ce jour-là.'),
+      dayRuns.map(runCard),
       list.sort((a, b) => a.start - b.start).map((s) => h('div', { class: 'card tap', onclick: () => viewSession(s.id) },
         h('div', { class: 'row between' }, h('b', {}, s.name), h('span', { class: 'muted' }, new Date(s.start).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }))),
         muscleTags(sessionMuscles(s)),

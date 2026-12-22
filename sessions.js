@@ -146,20 +146,36 @@ function renderMuscu(root) {
     weeklyCard(stats)));
 }
 
-// toutes les séances de muscu terminées, de la plus récente à la plus ancienne (onglet Calendrier)
+// carte d'une séance de muscu terminée (historique)
+const sessionCard = (s) => h('div', { class: 'card tap media', onclick: () => viewSession(s.id) },
+  sessionMap(s, { size: 'mini' }),
+  h('div', { class: 'grow' },
+    h('div', { class: 'row between' }, h('b', {}, s.name), h('span', { class: 'muted' }, fmtDate(s.start))),
+    h('div', { class: 'muted' },
+      exCountText(s.exercises.length) + ' · ' + Math.round(volume(s)) + ' kg de volume · ' + fmtClock((s.end - s.start) / 1000) +
+      (s.note || s.exercises.some((e) => e.note) ? ' · 📝' : '')),
+    sessionMuscles(s).length > 0 && h('div', { class: 'muted small' }, groupLabels(sessionMuscles(s)))));
+
+// historique muscu et courses, du plus récent au plus ancien (onglet Calendrier)
+const HISTORY_PAGE = 20;
+let historyKind = 'tout';
+let historyShown = HISTORY_PAGE;
 function historyList() {
-  const history = finishedSessions().sort((a, b) => b.start - a.start);
-  return [
-    h('h2', {}, 'Historique'),
-    history.length === 0 && h('p', { class: 'muted' }, 'Aucune séance terminée pour le moment.'),
-    history.map((s) => h('div', { class: 'card tap media', onclick: () => viewSession(s.id) },
-      sessionMap(s, { size: 'mini' }),
-      h('div', { class: 'grow' },
-        h('div', { class: 'row between' }, h('b', {}, s.name), h('span', { class: 'muted' }, fmtDate(s.start))),
-        h('div', { class: 'muted' },
-          exCountText(s.exercises.length) + ' · ' + Math.round(volume(s)) + ' kg de volume · ' + fmtClock((s.end - s.start) / 1000) +
-          (s.note || s.exercises.some((e) => e.note) ? ' · 📝' : '')),
-        sessionMuscles(s).length > 0 && h('div', { class: 'muted small' }, groupLabels(sessionMuscles(s))))))];
+  const box = h('div');
+  const kinds = [['tout', 'Tout'], ['course', 'Courses'], ['muscu', 'Muscu']];
+  function render() {
+    const all = [
+      ...(historyKind === 'course' ? [] : finishedSessions().map((s) => ({ t: s.start, card: () => sessionCard(s) }))),
+      ...(historyKind === 'muscu' ? [] : runs.list.map((r) => ({ t: Date.parse(r.start), card: () => runCard(r) }))),
+    ].sort((a, b) => b.t - a.t);
+    setChildren(box,
+      h('div', { class: 'seg' }, kinds.map(([k, l]) => h('button', { class: 'seg-b' + (historyKind === k ? ' on' : ''), 'aria-pressed': String(historyKind === k), onclick: () => { historyKind = k; historyShown = HISTORY_PAGE; render(); } }, l))),
+      all.length === 0 && h('p', { class: 'muted' }, 'Aucune séance terminée pour le moment.'),
+      all.slice(0, historyShown).map((x) => x.card()),
+      all.length > historyShown && h('button', { class: 'btn wide', onclick: () => { historyShown += HISTORY_PAGE; render(); } }, 'Afficher plus'));
+  }
+  render();
+  return [h('h2', {}, 'Historique'), box];
 }
 
 // ---------- Modèles ----------

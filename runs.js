@@ -3,17 +3,19 @@
 // Cycle de travail : réglage de cet appareil (clé séparée, non synchronisé), vide par défaut = aucune contrainte.
 const RUNS_KEY = 'muscu.runs';
 const CYCLE_KEY = 'muscu.cycle';
+const RUNS_FMT = 2; // à augmenter quand cleanRun garde de nouveaux champs : les courses déjà reçues sont alors relues en entier
 
 const runs = {
   list: [], sha: null, updatedAt: null,
   sug: null, // proposition écrite par Claude (suggestion.json), voir claudeSuggestion
   load() {
     try { Object.assign(this, JSON.parse(localStorage.getItem(RUNS_KEY)) || {}); } catch (e) {}
+    if (this.fmt !== RUNS_FMT) this.sha = null;
     this.list = Array.isArray(this.list) ? this.list.map(cleanRun).filter(Boolean) : [];
     this.sug = cleanSuggestion(this.sug);
   },
   save() {
-    try { localStorage.setItem(RUNS_KEY, JSON.stringify({ list: this.list, sha: this.sha, updatedAt: this.updatedAt, sug: this.sug })); } catch (e) {}
+    try { localStorage.setItem(RUNS_KEY, JSON.stringify({ fmt: RUNS_FMT, list: this.list, sha: this.sha, updatedAt: this.updatedAt, sug: this.sug })); } catch (e) {}
   },
 };
 
@@ -31,6 +33,8 @@ function cleanRun(x) {
     kind: ['int', 'ef', 'x'].includes(x.kind) ? x.kind : 'ef',
     km: fin(x.km, 0, 500) || 0, durationSec: fin(x.durationSec, 0, 2e5) || 0, paceSecKm: fin(x.paceSecKm, 60, 1800),
     hrAvg: fin(x.hrAvg, 30, 250), hrMax: fin(x.hrMax, 30, 250), rpe: fin(x.rpe, 1, 10), feel: fin(x.feel, 0, 100), reps, laps,
+    zonesSec: Array.isArray(x.zonesSec) && x.zonesSec.length === 5 && x.zonesSec.every((v) => fin(v, 0, 2e5) != null) ? x.zonesSec : null,
+    effect: x.effect ? { aero: fin(x.effect.aero, 0, 5), anaero: fin(x.effect.anaero, 0, 5) } : null,
   };
 }
 
@@ -183,12 +187,52 @@ const dayLabel = (n, today) => {
 };
 const runSummary = (r) => [kmText(r.km), paceText(r.paceSecKm), r.hrAvg && r.hrAvg + ' bpm', runEffort(r) != null && 'effort ' + fmtNum(runEffort(r)) + '/10'].filter(Boolean).join(' · ');
 
+const runName = (r) => runLabel(r) || RUN_TYPE_LABEL[runType(r)];
+const FEEL_TEXT = ['très faible', 'faible', 'normal', 'fort', 'très fort']; // ressenti Garmin : 0, 25, 50, 75, 100
+
+// carte d'une course (historique et détail d'un jour du calendrier)
+const runCard = (r) => h('div', { class: 'card tap', onclick: () => viewRun(r) },
+  h('div', { class: 'row between' }, h('b', { class: 'grow' }, runName(r)), h('span', { class: 'muted' }, fmtDate(Date.parse(r.start)))),
+  h('div', { class: 'recap-item run-line' },
+    h('span', { class: 'tag recap-sport is-run' }, 'Course'),
+    h('div', { class: 'grow muted small' }, runSummary(r) + (r.note ? ' · 📝' : ''))));
+
+// détail d'une course, en lecture seule (les corrections se font dans Garmin Connect)
+function viewRun(r) {
+  const ov = overlay();
+  const tile = (v, label) => h('div', { class: 'tile' }, h('div', { class: 'tile-v' }, v), h('div', { class: 'muted small' }, label));
+  const effort = runEffort(r);
+  const zTotal = (r.zonesSec || []).reduce((a, v) => a + v, 0);
+  const fx = r.effect && [r.effect.aero != null && 'aérobie ' + fmtNum(r.effect.aero), r.effect.anaero != null && 'anaérobie ' + fmtNum(r.effect.anaero)].filter(Boolean).join(' · ');
+  ov.el.append(h('div', { class: 'pad' },
+    h('div', { class: 'row between' },
+      h('div', { class: 'grow' }, h('h1', {}, runName(r)), h('div', { class: 'muted' }, fmtDate(Date.parse(r.start)) + (runLabel(r) ? ' · ' + RUN_TYPE_LABEL[runType(r)] : ''))),
+      h('button', { class: 'btn', onclick: () => ov.close() }, 'Fermer')),
+    h('div', { class: 'tiles' },
+      tile(kmText(r.km), 'distance'), tile(fmtClock(r.durationSec), 'durée'), tile(paceText(r.paceSecKm), 'allure moyenne'),
+      r.hrAvg && tile(r.hrAvg + ' bpm', 'FC moyenne'), r.hrMax && tile(r.hrMax + ' bpm', 'FC max'), effort != null && tile(fmtNum(effort) + '/10', 'effort perçu')),
+    (r.note || r.feel != null) && h('div', { class: 'card' }, h('b', {}, 'Ressenti'),
+      r.feel != null && h('p', { class: 'muted' }, 'Forme : ' + FEEL_TEXT[Math.round(r.feel / 25)]),
+      r.note && h('p', { class: 'run-note' }, r.note)),
+    r.laps && r.laps.length > 0 && h('div', { class: 'card' }, h('b', {}, 'Blocs'),
+      r.reps && h('p', { class: 'muted small' }, r.reps.n + ' blocs, allure moyenne ' + paceText(r.reps.paceSecKm)),
+      r.laps.map((l, i) => h('div', { class: 'histset' },
+        h('span', { class: 'muted' }, (i + 1) + ' · ' + Math.round(l.m) + ' m'),
+        h('span', {}, fmtClock(l.sec) + ' · ' + paceText(Math.round(l.sec / l.m * 1000)) + (l.hrMax ? ' · max ' + l.hrMax : ''))))),
+    zTotal > 0 && h('div', { class: 'card' }, h('b', {}, 'Temps par zone cardiaque'),
+      r.zonesSec.map((sec, i) => h('div', { class: 'wk zone' },
+        h('span', { class: 'wk-l' }, 'Zone ' + (i + 1)),
+        h('div', { class: 'wk-bar', role: 'img', 'aria-label': Math.round(sec / zTotal * 100) + ' % du temps' }, h('div', { class: 'wk-fill', style: 'width:' + (sec / zTotal) * 100 + '%' })),
+        h('b', { class: 'wk-n' }, fmtClock(sec))))),
+    fx && h('p', { class: 'muted small' }, "Effet d'entraînement Garmin (sur 5) : " + fx + '.')));
+}
+
 // 7 derniers jours, musculation et course, du plus récent au plus ancien
 function recapCard() {
   const today = dayNum(dayKeyOf(Date.now()));
   const items = [
     ...finishedSessions().map((s) => ({ n: dayNum(dayKeyOf(s.start)), t: s.start, sport: 'Muscu', name: s.name, detail: s.exercises.length + ' exercice' + (s.exercises.length > 1 ? 's' : '') + ' · ' + fmtClock((s.end - s.start) / 1000), open: () => viewSession(s.id) })),
-    ...runs.list.map((r) => ({ n: runDay(r), t: r.start, sport: 'Course', name: runLabel(r) || RUN_TYPE_LABEL[runType(r)], detail: (runLabel(r) ? RUN_TYPE_LABEL[runType(r)] + ' · ' : '') + runSummary(r), note: r.note })),
+    ...runs.list.map((r) => ({ n: runDay(r), t: r.start, sport: 'Course', name: runLabel(r) || RUN_TYPE_LABEL[runType(r)], detail: (runLabel(r) ? RUN_TYPE_LABEL[runType(r)] + ' · ' : '') + runSummary(r), note: r.note, open: () => viewRun(r) })),
   ].filter((x) => x.n > today - 7 && x.n <= today);
   const card = h('div', { class: 'card' });
   if (!items.length) { card.append(h('p', { class: 'muted' }, 'Aucune séance ces 7 derniers jours.')); return card; }

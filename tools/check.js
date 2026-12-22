@@ -144,6 +144,13 @@ assert.equal(s.day, dayNum('2030-01-21'));
 assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 8, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 248);
 assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 9, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 250);
 
+// zones et effet : gardés s'ils sont valides, sinon ignorés sans perdre la course
+const Z = (x) => R('2030-01-10T10:00', 'Ville Course à pied', x);
+assert.deepEqual([...Z({ zonesSec: [1, 2, 3, 4, 0] }).zonesSec], [1, 2, 3, 4, 0]);
+assert.equal(Z({ zonesSec: [1, 'x', 3, 4, 5] }).zonesSec, null, 'zone non numérique refusée');
+assert.equal(Z({ zonesSec: [1, 2] }).zonesSec, null, 'nombre de zones inattendu refusé');
+assert.equal(Z({ effect: { aero: 3.3, anaero: 99 } }).effect.anaero, null, 'effet hors limites refusé');
+
 // proposition de Claude (suggestion.json) : affichée seulement si elle est à jour et respecte les règles
 const sug = (x) => run('cleanSuggestion')({ forDate: '2030-01-14', type: 'frac', title: '6x800', basedOnRunId: '2030-01-10T10:00', ...x });
 const cs = (list, x, today, work = () => false) => run('claudeSuggestion')(list, sug(x), dayNum(today), work);
