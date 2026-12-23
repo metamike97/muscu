@@ -142,23 +142,29 @@ function renderCalendar(root) {
 
 // ---------- prochaine séance suggérée ----------
 
+// calcul seul, partagé avec le widget iPhone (dépôt muscu-data) : groupes prioritaires et modèle qui correspond le mieux
+// (moyenne des priorités de ses groupes) -> { prio: [{ id, days, score }], best: { t, gs, score } ou undefined }
+function strengthPlan(stats) {
+  const prio = MUSCLE_IDS.map((id) => ({ id, days: stats[id].days, score: groupPriority(stats[id]) }))
+    .filter((g) => g.score >= 2).sort((a, b) => b.score - a.score).slice(0, 3);
+  const best = store.data.templates
+    .map((t) => { const gs = templateGroups(t); return { t, gs, score: gs.length ? gs.reduce((a, id) => a + groupPriority(stats[id]), 0) / gs.length : 0 }; })
+    .filter((x) => x.score >= 2).sort((a, b) => b.score - a.score)[0];
+  return { prio, best };
+}
+
 function suggestionCard(stats, nSessions) {
   const active = !!store.data.activeId;
   const card = h('div', { class: 'card' }, h('b', {}, 'Prochaine muscu'));
   if (!nSessions) { card.append(h('p', { class: 'muted' }, 'Termine ta première séance pour recevoir des suggestions.')); return card; }
 
-  const prio = MUSCLE_IDS.map((id) => ({ id, days: stats[id].days, score: groupPriority(stats[id]) }))
-    .filter((g) => g.score >= 2).sort((a, b) => b.score - a.score).slice(0, 3);
+  const { prio, best } = strengthPlan(stats);
   if (!prio.length) { card.append(h('p', { class: 'muted' }, 'Tout est en récupération : repose-toi, ou travaille ce que tu veux.')); return card; }
 
   card.append(
     h('p', { class: 'muted small' }, 'À travailler en priorité (les plus longtemps au repos) :'),
     h('div', { class: 'tags' }, prio.map((g) => h('span', { class: 'tag' }, h('span', { class: 'dot f-' + groupById[g.id].family }), groupLabel(g.id) + ' · ' + daysText(g.days)))));
 
-  // modèle qui correspond le mieux : moyenne des priorités de ses groupes
-  const best = store.data.templates
-    .map((t) => { const gs = templateGroups(t); return { t, gs, score: gs.length ? gs.reduce((a, id) => a + groupPriority(stats[id]), 0) / gs.length : 0 }; })
-    .filter((x) => x.score >= 2).sort((a, b) => b.score - a.score)[0];
   if (best) card.append(h('p', {}, 'Modèle conseillé : ', h('b', {}, best.t.name), h('span', { class: 'muted small' }, '  (' + groupLabels(best.gs) + ')')));
 
   if (active) card.append(h('p', { class: 'muted small' }, 'Termine ou abandonne la séance en cours pour en démarrer une autre.'));

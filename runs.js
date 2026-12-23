@@ -227,13 +227,18 @@ function viewRun(r) {
     fx && h('p', { class: 'muted small' }, "Effet d'entraînement Garmin (sur 5) : " + fx + '.')));
 }
 
-// 7 derniers jours, musculation et course, du plus récent au plus ancien
-function recapCard() {
-  const today = dayNum(dayKeyOf(Date.now()));
-  const items = [
+// séances de musculation et de course des 7 derniers jours (partagé avec le widget iPhone)
+function recapItems(today) {
+  return [
     ...finishedSessions().map((s) => ({ n: dayNum(dayKeyOf(s.start)), t: s.start, sport: 'Muscu', name: s.name, detail: s.exercises.length + ' exercice' + (s.exercises.length > 1 ? 's' : '') + ' · ' + fmtClock((s.end - s.start) / 1000), open: () => viewSession(s.id) })),
     ...runs.list.map((r) => ({ n: runDay(r), t: r.start, sport: 'Course', name: runLabel(r) || RUN_TYPE_LABEL[runType(r)], detail: (runLabel(r) ? RUN_TYPE_LABEL[runType(r)] + ' · ' : '') + runSummary(r), note: r.note, open: () => viewRun(r) })),
   ].filter((x) => x.n > today - 7 && x.n <= today);
+}
+
+// 7 derniers jours, musculation et course, du plus récent au plus ancien
+function recapCard() {
+  const today = dayNum(dayKeyOf(Date.now()));
+  const items = recapItems(today);
   const card = h('div', { class: 'card' });
   if (!items.length) { card.append(h('p', { class: 'muted' }, 'Aucune séance ces 7 derniers jours.')); return card; }
   const days = [...new Set(items.map((x) => x.n))].sort((a, b) => b - a);
@@ -250,6 +255,17 @@ function recapCard() {
   return card;
 }
 
+// prochaine course : proposition de Claude si elle est valable, sinon calcul de l'app (partagé avec le widget iPhone)
+// -> { day, title, pace (s/km ou null), c: proposition de Claude ou null, s: résultat de nextRun ou null }, null si semaine complète
+function runPlan(today) {
+  const c = claudeSuggestion(runs.list, runs.sug, today);
+  if (c) return { day: c.day, title: c.title, pace: c.targetPaceSecKm, c, s: null };
+  const s = nextRun(runs.list, today);
+  if (!s) return null;
+  const adv = s.type !== 'ef' && s.ref ? paceAdvice(s.ref) : null;
+  return { day: s.day, title: s.type === 'frac' && s.ref ? 'Fractionné · ' + workoutKey(s.ref) : RUN_TYPE_LABEL[s.type], pace: adv && adv.pace, c: null, s };
+}
+
 function runSuggestionCard() {
   const card = h('div', { class: 'card' }, h('b', {}, 'Prochaine course'));
   if (!runs.list.length) {
@@ -257,7 +273,9 @@ function runSuggestionCard() {
     return card;
   }
   const today = dayNum(dayKeyOf(Date.now()));
-  const c = claudeSuggestion(runs.list, runs.sug, today);
+  const plan = runPlan(today);
+  if (!plan) { card.append(h('p', { class: 'muted' }, 'Semaine complète : repos jusqu\'à lundi.')); return card; }
+  const { c, s } = plan;
   if (c) {
     card.append(h('div', { class: 'eyebrow' }, dayLabel(c.day, today) + ' · proposé par Claude'), h('div', { class: 'run-next' }, c.title));
     if (c.details) card.append(h('p', {}, c.details));
@@ -265,10 +283,7 @@ function runSuggestionCard() {
     if (c.reasons) card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + c.reasons));
     return card;
   }
-  const s = nextRun(runs.list, today);
-  if (!s) { card.append(h('p', { class: 'muted' }, 'Semaine complète : repos jusqu\'à lundi.')); return card; }
-  const name = s.type === 'frac' && s.ref ? 'Fractionné · ' + workoutKey(s.ref) : RUN_TYPE_LABEL[s.type];
-  card.append(h('div', { class: 'eyebrow' }, dayLabel(s.day, today)), h('div', { class: 'run-next' }, name));
+  card.append(h('div', { class: 'eyebrow' }, dayLabel(s.day, today)), h('div', { class: 'run-next' }, plan.title));
   if (s.type === 'ef') {
     const efs = runs.list.filter((r) => runType(r) === 'ef').sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 5);
     const mins = efs.length ? Math.round(efs.map((r) => r.durationSec).sort((a, b) => a - b)[Math.floor(efs.length / 2)] / 60) : null;
