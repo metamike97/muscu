@@ -5,6 +5,7 @@
 //   - carryForward : report de la charge et des reps d'une série validée sur les suivantes
 //   - mergeDocs : fusion de la synchro (suppressions, versions les plus récentes, champs absents d'un ancien fichier)
 //   - courses (runs.js) : type de séance d'après le titre, cycle de travail, prochaine course proposée
+//   - synchro Garmin à la demande (course.js) : réponses de la tâche, échec, silence, coupure réseau
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -15,11 +16,11 @@ const root = path.join(__dirname, '..');
 // sync.js touche au stockage et aux événements de la page au chargement : versions vides suffisantes ici
 const noop = () => {};
 const ctx = vm.createContext({
-  console, fetch: () => new Promise(noop),
+  console, TextEncoder, TextDecoder, btoa, atob, fetch: () => new Promise(noop),
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -163,7 +164,14 @@ assert.equal(cs(lastEf, { type: 'ef' }, '2030-01-14', () => true).type, 'ef', 'f
 assert.equal(cs([frac('2030-01-13')], { basedOnRunId: '2030-01-13T10:00' }, '2030-01-14'), null, 'deux séances dures de suite : refusée');
 assert.equal(run('cleanSuggestion')({ type: 'sprint', forDate: '2030-01-14', title: 'x' }), null, 'type inconnu refusé');
 
-// Progrès > Course
+// analyse de Claude : facultative, filtrée champ par champ
+const an = (analysis) => run('cleanSuggestion')({ forDate: '2030-01-14', type: 'ef', title: 'x', analysis }).analysis;
+assert.equal(an(undefined), null, 'ancien fichier sans analyse');
+assert.equal(an('texte'), null); assert.equal(an({ runId: 'a', last: 3 }), null, 'rien d\'exploitable');
+assert.equal(an({ runId: 7, trend: 't'.repeat(2000), autre: 1 }).trend.length, 1000);
+assert.deepEqual(Object.keys(an({ last: 'ok', autre: 1 })), ['runId', 'last', 'trend', 'watch'], 'champ inconnu écarté');
+
+// Course > Statistiques
 const E = (day, pace, zonesSec = [600, 1800, 100, 0, 0], x = {}) => R(day + 'T10:00', 'Ville Course à pied', { paceSecKm: pace, hrAvg: 145, zonesSec, ...x });
 const wk = run('weeklyKm')([E('2030-01-07', 360), E('2030-01-13', 360), E('2030-01-14', 360)], dayNum('2030-01-16'), 3);
 assert.deepEqual([...wk].map((w) => w.km), [0, 16, 8], 'semaines du lundi au dimanche, semaine vide comprise');
@@ -178,4 +186,44 @@ const long = run('measuredIntervals')([I(1000, 252, '5x2000')])[0].reps;
 assert.deepEqual([long.n, long.m, long.paceSecKm], [5, 2000, 252], 'tours automatiques de 1 km regroupés');
 assert.equal(run('measuredIntervals')([I(982, 244, '4x4')])[0].reps.m, 982, 'durée dans le titre : longueur mesurée');
 
-console.log('OK : toutes les vérifications passent');
+// synchronisation Garmin à la demande : faux dépôt GitHub, sans attente
+async function garminCase({ answer, news = [], ms = 0, askStatus = [201] }) {
+  const calls = [], shas = [];
+  let id = null, now = Date.parse('2030-01-14T10:00:00Z');
+  const enc = (d) => ({ sha: 's' + calls.length, content: Buffer.from(JSON.stringify(d)).toString('base64') });
+  const reply = (status, body = {}) => ({ ok: status < 300, status, json: async () => body });
+  ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(now); } static now() { return now; } };
+  ctx.fakeFetch = async (url, o = {}) => {
+    const name = url.split('/').pop(); calls.push((o.method || 'GET') + ' ' + name);
+    if (o.method === 'PUT') { const b = JSON.parse(o.body); shas.push(b.sha); const st = askStatus.length > 1 ? askStatus.shift() : askStatus[0]; if (st < 300) id = JSON.parse(Buffer.from(b.content, 'base64')).id; return reply(st, { message: '' }); }
+    if (name === 'garmin-demande.json') return reply(200, enc({ id: 'x' }));
+    if (name === 'garmin-etat.json') { const a = answer(id, calls.filter((c) => c === 'GET garmin-etat.json').length); if (a === 'coupure') throw new (run('TypeError'))('réseau'); return a ? reply(200, enc(a)) : reply(404); }
+    if (name === 'runs.json') return reply(200, enc({ runs: [ef('2030-01-10'), ...news] }));
+    return reply(404);
+  };
+  ctx.oldRun = ef('2030-01-10'); ctx.wait = async () => { now += ms || 5000; };
+  await run(`(async () => { fetch = fakeFetch; currentTab = 'test'; sync.cfg = { repo: 'a/b', token: 'x' }; garminSync.busy = false; runs.list = [oldRun]; runs.sha = null; await syncGarmin(wait); })()`);
+  return { text: run('garminSync.text'), bad: run('garminSync.bad'), busy: run('garminSync.busy'), n: run('runs.list.length'), calls, shas };
+}
+(async () => {
+  run('var currentTab');
+  let g = await garminCase({ answer: (id, n) => (n < 3 ? { id: '2030-01-01T00:00:00.000Z', ok: true } : { id, ok: true }), news: [ef('2030-01-13')] });
+  assert.match(g.text, /^1 nouvelle course reçue/); assert.equal(g.n, 2); assert.equal(g.busy, false);
+  assert.equal(g.calls.filter((c) => c === 'GET garmin-etat.json').length, 3, 'une ancienne réponse ne compte pas');
+  assert.ok(g.shas[0], 'fichier existant : remplacé avec son sha');
+  g = await garminCase({ answer: (id) => ({ id, ok: true }) });
+  assert.match(g.text, /^Aucune nouvelle course/); assert.equal(g.bad, false);
+  g = await garminCase({ answer: (id) => ({ id, ok: false }), news: [ef('2030-01-13')] });
+  assert.match(g.text, /a échoué/); assert.equal(g.bad, true); assert.equal(g.n, 1);
+  g = await garminCase({ answer: () => null });
+  assert.match(g.text, /Pas de réponse/); assert.equal(g.busy, false, 'le bouton redevient utilisable');
+  g = await garminCase({ answer: (id, n) => (n === 1 ? 'coupure' : { id, ok: true }) });
+  assert.match(g.text, /^Aucune nouvelle course/, 'coupure passagère tolérée');
+  g = await garminCase({ answer: (id) => ({ id, ok: true }), ms: 36e5 });
+  assert.match(g.text, /^Aucune nouvelle course/, 'retour après une longue mise en veille');
+  g = await garminCase({ answer: (id) => ({ id, ok: true }), askStatus: [409, 201] });
+  assert.equal(g.shas.length, 2, 'écriture concurrente : réessayée'); assert.equal(g.bad, false);
+  g = await garminCase({ answer: () => null, askStatus: [401] });
+  assert.match(g.text, /Jeton invalide/); assert.equal(g.bad, true);
+  console.log('OK : toutes les vérifications passent');
+})().catch((e) => { console.error(e); process.exit(1); });

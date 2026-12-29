@@ -156,7 +156,7 @@ function backupCard() {
 function renderSettings(root) {
   const d = store.data;
   root.replaceChildren(h('div', { class: 'pad' },
-    h('h1', {}, 'Réglages'),
+    h('div', { class: 'row between' }, h('h1', { class: 'grow' }, 'Réglages'), h('button', { class: 'btn', onclick: () => showTab('aujourdhui') }, 'Terminé')),
     h('h2', {}, 'Synchronisation'),
     renderSyncCard(),
     h('h2', {}, 'Course'),

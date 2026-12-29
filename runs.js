@@ -1,4 +1,4 @@
-// Courses Garmin : lues dans runs.json du dépôt de synchro (écrit chaque matin par la tâche GitHub de ce dépôt).
+// Courses Garmin : lues dans runs.json du dépôt de synchro (écrit chaque nuit par la tâche GitHub de ce dépôt, ou à la demande : course.js).
 // Gardées sur l'appareil sous leur propre clé : jamais dans data.json, ni dans l'export, ni dans la fusion de la synchro.
 // Cycle de travail : réglage de cet appareil (clé séparée, non synchronisé), vide par défaut = aucune contrainte.
 const RUNS_KEY = 'muscu.runs';
@@ -39,11 +39,18 @@ function cleanRun(x) {
 }
 
 // proposition écrite par la commande /prochaine-seance (dépôt muscu-data) ; mal formée -> null
+// analyse des courses, écrite avec la proposition (champ absent des anciens fichiers) ; vide ou mal formée -> null
+function cleanAnalysis(a) {
+  if (!a || typeof a !== 'object') return null;
+  const out = { runId: a.runId == null ? null : String(a.runId).slice(0, 40), last: str(a.last, 1000), trend: str(a.trend, 1000), watch: str(a.watch, 500) };
+  return out.last || out.trend || out.watch ? out : null;
+}
 const SUG_TYPES = ['frac', 'tempo', 'ef', 'long', 'repos'];
 function cleanSuggestion(x) {
   if (!x || !SUG_TYPES.includes(x.type) || !/^\d{4}-\d\d-\d\d$/.test(x.forDate) || typeof x.title !== 'string') return null;
   return { forDate: x.forDate, type: x.type, title: x.title.slice(0, 80), details: str(x.details, 600), reasons: str(x.reasons, 600),
-    targetPaceSecKm: fin(x.targetPaceSecKm, 120, 900), basedOnRunId: x.basedOnRunId == null ? null : String(x.basedOnRunId).slice(0, 40), createdAt: str(x.createdAt, 40) };
+    targetPaceSecKm: fin(x.targetPaceSecKm, 120, 900), basedOnRunId: x.basedOnRunId == null ? null : String(x.basedOnRunId).slice(0, 40), createdAt: str(x.createdAt, 40),
+    explain: str(x.explain, 1200), analysis: cleanAnalysis(x.analysis) };
 }
 
 // lit un fichier JSON du dépôt de synchro -> { doc, sha }, null si absent
@@ -266,7 +273,8 @@ function runPlan(today) {
   return { day: s.day, title: s.type === 'frac' && s.ref ? 'Fractionné · ' + workoutKey(s.ref) : RUN_TYPE_LABEL[s.type], pace: adv && adv.pace, c: null, s };
 }
 
-function runSuggestionCard() {
+// full : version de l'onglet Course, avec l'explication détaillée
+function runSuggestionCard(full = false) {
   const card = h('div', { class: 'card' }, h('b', {}, 'Prochaine course'));
   if (!runs.list.length) {
     card.append(h('p', { class: 'muted' }, sync.on ? 'Aucune course reçue pour le moment.' : 'Active la synchronisation (Réglages) pour recevoir tes courses Garmin.'));
@@ -280,10 +288,14 @@ function runSuggestionCard() {
     card.append(h('div', { class: 'eyebrow' }, dayLabel(c.day, today) + ' · proposé par Claude'), h('div', { class: 'run-next' }, c.title));
     if (c.details) card.append(h('p', {}, c.details));
     if (c.targetPaceSecKm) card.append(h('p', {}, 'Objectif : ', h('b', {}, paceText(c.targetPaceSecKm))));
-    if (c.reasons) card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + c.reasons));
+    if (full && c.explain) card.append(h('div', { class: 'recap-day' }, 'Explications'), ...c.explain.split('\n').filter((l) => l.trim()).map((l) => { // « Pourquoi ce jour : … » : l'intitulé en gras
+      const [, head, rest] = l.match(/^(.{1,45}?\s?:)(\s.*)$/) || [null, '', l];
+      return h('p', { class: 'run-note' }, head && h('b', {}, head), rest);
+    }));
+    else if (c.reasons) card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + c.reasons));
     return card;
   }
-  card.append(h('div', { class: 'eyebrow' }, dayLabel(s.day, today)), h('div', { class: 'run-next' }, plan.title));
+  card.append(h('div', { class: 'eyebrow' }, dayLabel(s.day, today) + " · calculé par l'app"), h('div', { class: 'run-next' }, plan.title));
   if (s.type === 'ef') {
     const efs = runs.list.filter((r) => runType(r) === 'ef').sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 5);
     const mins = efs.length ? Math.round(efs.map((r) => r.durationSec).sort((a, b) => a - b)[Math.floor(efs.length / 2)] / 60) : null;
@@ -296,6 +308,7 @@ function runSuggestionCard() {
     card.append(h('p', { class: 'muted' }, 'Par exemple 3 × 10 min à ton allure seuil, 2 min de récupération. Titre conseillé dans Garmin : « … - Seuil 3x10 ».'));
   }
   card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + s.reasons.join(' ; ') + '.'));
+  if (full) card.append(h('p', { class: 'muted small' }, 'Claude écrit une proposition détaillée chaque matin vers 7 h ; elle est remplacée par ce calcul dès qu\'une nouvelle course arrive.'));
   const monday = today - weekdayOf(today);
   const wk = runs.list.filter((r) => runDay(r) >= monday && runDay(r) <= today).length;
   card.append(h('p', { class: 'muted small' }, 'Cette semaine : ' + wk + ' course' + (wk > 1 ? 's' : '') + ' sur 3 à 4.' + (cycleRef() ? '' : ' Cycle de travail non réglé (Réglages).')));

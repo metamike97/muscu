@@ -99,11 +99,13 @@ function activeBanner() {
 }
 
 // Onglet Aujourd'hui : quoi faire maintenant, puis les 7 derniers jours
+const SETTINGS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>';
 function renderToday(root) {
   const today = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   root.replaceChildren(h('div', { class: 'pad' },
-    h('div', { class: 'eyebrow' }, today.charAt(0).toUpperCase() + today.slice(1)),
-    h('h1', {}, "Aujourd'hui"),
+    h('div', { class: 'row between today-head' },
+      h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, today.charAt(0).toUpperCase() + today.slice(1)), h('h1', {}, "Aujourd'hui")),
+      h('button', { class: 'btn gear', 'aria-label': 'Réglages', onclick: () => showTab('reglages'), innerHTML: SETTINGS_ICON })),
     backupReminder(),
     activeBanner(),
     h('h2', {}, 'Prochaines séances'),

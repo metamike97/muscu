@@ -6,6 +6,7 @@ function refreshView() {
   document.querySelectorAll('#tabs button').forEach((b) => { const on = b.dataset.tab === currentTab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   if (currentTab === 'aujourdhui') renderToday(view);
   else if (currentTab === 'muscu') renderMuscu(view);
+  else if (currentTab === 'course') renderCourse(view);
   else if (currentTab === 'calendrier') renderCalendar(view);
   else if (currentTab === 'progres') renderProgressTab(view);
   else renderSettings(view);

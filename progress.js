@@ -26,7 +26,7 @@ function exHistory(exId) {
 
 // ---------- liste ----------
 
-let progressSport = 'course'; // 'course' | 'muscu' | 'poids'
+let progressSport = 'muscu'; // 'muscu' | 'poids'
 let progressView = 'exos'; // dans Muscu : 'exos' | 'records'
 
 // Les trois mouvements de base, avec leurs variantes qui comptent pour le même record
@@ -58,18 +58,17 @@ function big3Card() {
     total > 0 && h('div', { class: 'big3-total muted small' }, 'Total des trois : ', h('b', {}, fmtNum(round1(total)) + ' kg')));
 }
 
-// Onglet Progrès : Course, Muscu (exercices et records) ou Poids de corps
+// Onglet Progrès : Muscu (exercices et records) ou Poids de corps ; la course a son propre onglet (course.js)
 function renderProgressTab(root) {
   const content = h('div');
   const seg = (views, value, set) => h('div', { class: 'seg' }, views.map(([k, l]) => h('button', { class: 'seg-b' + (value === k ? ' on' : ''), 'aria-pressed': String(value === k), onclick: () => { set(k); renderProgressTab(root); } }, l)));
   const muscu = progressSport === 'muscu';
   root.replaceChildren(h('div', { class: 'pad' }, [
     h('h1', {}, 'Progrès'),
-    seg([['course', 'Course'], ['muscu', 'Muscu'], ['poids', 'Poids']], progressSport, (k) => { progressSport = k; }),
+    seg([['muscu', 'Muscu'], ['poids', 'Poids']], progressSport, (k) => { progressSport = k; }),
     muscu && [h('h2', {}, '🏆 Records principaux'), big3Card(), seg([['exos', 'Exercices'], ['records', 'Records']], progressView, (k) => { progressView = k; })],
     content]));
-  if (progressSport === 'course') renderRunProgress(content);
-  else if (!muscu) renderWeight(content);
+  if (!muscu) renderWeight(content);
   else if (progressView === 'records') renderRecordsList(content);
   else renderProgressList(content);
 }

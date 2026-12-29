@@ -414,3 +414,10 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .set > .card { margin: 0 0 14px; padding: 0; background: none; box-shadow: none; border: 0; }
 .set-about { margin: 22px 4px; }
 @media (prefers-reduced-motion: reduce) { .set-c { transition: none; } }
+
+/* Réglages : ouverts depuis Aujourd'hui (cinq onglets au plus dans la barre) */
+.today-head { align-items: flex-start; }
+.btn.gear { flex: none; width: 44px; height: 44px; padding: 9px; }
+.gear svg { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.recap-day + .run-note { margin-top: 4px; }
+.rules li { display: block; background: none; box-shadow: none; border-radius: 0; padding: 10px 0 0; margin: 0; font-size: 0.9rem; }

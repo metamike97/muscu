@@ -1,4 +1,4 @@
-// Progrès > Course : mêmes calculs que le tableau de bord Garmin local (semaines, allure d'endurance, fractionnés, zones).
+// Course > Statistiques : mêmes calculs que le tableau de bord Garmin local (semaines, allure d'endurance, fractionnés, zones).
 // Allures en secondes/km : tracées en négatif pour que « plus haut » veuille dire « plus rapide ».
 
 const RUN_RANGES = RANGES.filter((r) => r[0] !== 'all'); // runs.json garde 12 mois : « Tout » ferait doublon avec « 1 an »
@@ -114,7 +114,7 @@ function renderRunProgress(container) {
   const zTotal = sum(zones);
   const zoneCard = h('div', { class: 'card' },
     h('b', {}, 'Temps par zone cardiaque'),
-    !zTotal ? h('p', { class: 'muted' }, 'Pas encore de zones : lance une synchronisation (Réglages).') : [
+    !zTotal ? h('p', { class: 'muted' }, 'Pas encore de zones : touche « Synchroniser ».') : [
       h('p', { class: 'muted small' }, Math.round(((zones[0] + zones[1]) / zTotal) * 100) + ' % du temps en zones 1 et 2. Repère courant pour un 10 km : 75 à 80 %.'),
       zones.map((sec, i) => { const pct = Math.round((sec / zTotal) * 100); return h('div', { class: 'wk zone' },
         h('span', { class: 'wk-l' }, 'Zone ' + (i + 1)),
