@@ -42,8 +42,8 @@ function cleanRun(x) {
 // analyse des courses, écrite avec la proposition (champ absent des anciens fichiers) ; vide ou mal formée -> null
 function cleanAnalysis(a) {
   if (!a || typeof a !== 'object') return null;
-  const out = { runId: a.runId == null ? null : String(a.runId).slice(0, 40), last: str(a.last, 1000), trend: str(a.trend, 1000), watch: str(a.watch, 500) };
-  return out.last || out.trend || out.watch ? out : null;
+  const out = { runId: a.runId == null ? null : String(a.runId).slice(0, 40), summary: str(a.summary, 200), last: str(a.last, 1000), trend: str(a.trend, 1000), watch: str(a.watch, 500) };
+  return out.summary || out.last || out.trend || out.watch ? out : null;
 }
 const SUG_TYPES = ['frac', 'tempo', 'ef', 'long', 'repos'];
 function cleanSuggestion(x) {
@@ -118,10 +118,11 @@ const keyOfNum = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
 const weekdayOf = (n) => (n + 3) % 7; // 0 = lundi (le 1er janvier 1970 était un jeudi)
 const runDay = (r) => dayNum(r.start.slice(0, 10));
 const RUNS_PER_WEEK = 4;
+const HARD_GAP_DAYS = 3;
 
-// Règles (à ajuster) : 3 à 4 courses par semaine (lundi-dimanche), 1 fractionné, éventuellement 1 seuil/tempo, le reste en
-// endurance fondamentale ; pas deux séances dures de suite ; au moins 48 h entre deux séances dures ; pas de séance dure
-// un jour travaillé. Cherche le premier jour possible à partir d'aujourd'hui (demain si une course est déjà faite aujourd'hui).
+// Règles (à ajuster, les mêmes que celles de Claude) : 3 à 4 courses par semaine (lundi-dimanche), une seule séance dure
+// (fractionné ou seuil), le reste en endurance fondamentale ; pas deux séances dures de suite, et au moins 3 jours entre
+// elles ; pas de séance dure un jour travaillé. Cherche le premier jour possible à partir d'aujourd'hui (demain si une course est déjà faite aujourd'hui).
 // -> { day, type, reasons: [texte], ref: course de référence ou null }
 function nextRun(list, today, workday = (n) => isWorkday(n)) {
   const past = list.filter((r) => runDay(r) <= today).sort((a, b) => (a.start < b.start ? 1 : -1));
@@ -131,13 +132,8 @@ function nextRun(list, today, workday = (n) => isWorkday(n)) {
     const week = past.filter((r) => runDay(r) >= monday);
     if (week.length >= RUNS_PER_WEEK) continue;
     const reasons = hardBlockers(past, n, workday);
-    const canHard = !reasons.length;
-    const done = (t) => week.some((r) => runType(r) === t);
-    if (canHard && !done('frac')) return { day: n, type: 'frac', reasons: ['fractionné de la semaine pas encore fait'], ref: pickInterval(past) };
-    if (canHard && !done('tempo') && week.length < RUNS_PER_WEEK - 1) {
-      return { day: n, type: 'tempo', reasons: ['fractionné fait cette semaine : place pour une séance au seuil'], ref: past.find((r) => runType(r) === 'tempo') || null };
-    }
-    return { day: n, type: 'ef', reasons: reasons.length ? reasons : ['séances rapides de la semaine déjà faites'], ref: past.find((r) => runType(r) === 'ef') || null };
+    if (!reasons.length) return { day: n, type: 'frac', reasons: ['séance rapide de la semaine pas encore faite'], ref: pickInterval(past) };
+    return { day: n, type: 'ef', reasons, ref: past.find((r) => runType(r) === 'ef') || null };
   }
   return null;
 }
@@ -147,7 +143,8 @@ function hardBlockers(past, n, workday = (d) => isWorkday(d)) {
   const done = past.filter((r) => runDay(r) < n);
   const lastHard = done.find(isHard), out = [];
   if (done[0] && isHard(done[0])) out.push('dernière course dure : pas deux séances dures de suite');
-  else if (lastHard && n - runDay(lastHard) < 2) out.push('moins de 48 h depuis la dernière séance dure');
+  else if (lastHard && n - runDay(lastHard) < HARD_GAP_DAYS) out.push('moins de ' + HARD_GAP_DAYS + ' jours depuis la dernière séance dure');
+  else if (lastHard && runDay(lastHard) >= n - weekdayOf(n)) out.push('séance rapide de la semaine déjà faite');
   if (workday(n)) out.push('jour travaillé : pas de séance dure');
   return out;
 }
@@ -164,23 +161,28 @@ function claudeSuggestion(list, sug, today, workday = (d) => isWorkday(d)) {
   return { ...sug, day: n };
 }
 
-// fractionné à refaire : parmi ceux des 6 dernières semaines, celui fait le moins récemment (rotation)
+// fractionné à refaire : parmi ceux des 6 dernières semaines, celui fait le moins récemment (rotation) ;
+// les blocs courts (500 m au plus : coûteux pour les muscles, FC peu fiable) seulement s'il n'y a rien d'autre
 function pickInterval(past) {
   if (!past.length) return null;
   const recent = past.filter((r) => runType(r) === 'frac' && runDay(r) >= runDay(past[0]) - 42);
+  const longer = recent.filter((r) => !r.reps || !r.reps.m || r.reps.m > 500);
   const last = new Map();
-  for (const r of recent) if (!last.has(workoutKey(r))) last.set(workoutKey(r), r); // past est du plus récent au plus ancien
+  for (const r of longer.length ? longer : recent) if (!last.has(workoutKey(r))) last.set(workoutKey(r), r); // past est du plus récent au plus ancien
   return [...last.values()].pop() || null;
 }
 
-// conseil d'allure pour refaire une séance, d'après le ressenti de la dernière fois
-function paceAdvice(r) {
+// conseil d'allure pour refaire une séance : plus vite seulement si les deux dernières séances dures ont été réussies (8/10 au plus)
+function paceAdvice(r, list = runs.list) {
   const pace = r.reps ? r.reps.paceSecKm : r.paceSecKm;
   if (!pace) return null;
   const effort = runEffort(r);
   if (effort == null) return { pace, text: "Pas de ressenti noté la dernière fois : garde la même allure." };
   if (effort >= 9 || (r.feel != null && r.feel <= 25)) return { pace, text: 'Ressenti ' + fmtNum(effort) + '/10 la dernière fois : garde la même allure.' };
-  return { pace: pace - 2, text: 'Ressenti ' + fmtNum(effort) + '/10 la dernière fois : 2 s/km plus vite.' };
+  const two = list.filter(isHard).sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 2);
+  const ok = two.length === 2 && [r, ...two].every((x) => runEffort(x) != null && runEffort(x) <= 8 && !(x.feel != null && x.feel <= 25));
+  return ok ? { pace: pace - 2, text: 'Tes deux dernières séances rapides sont réussies : 2 s/km plus vite.' }
+    : { pace, text: 'Garde la même allure : il faut deux séances rapides de suite à 8/10 ou moins pour accélérer.' };
 }
 
 // ---------- affichage ----------
@@ -288,10 +290,10 @@ function runSuggestionCard(full = false) {
     card.append(h('div', { class: 'eyebrow' }, dayLabel(c.day, today) + ' · proposé par Claude'), h('div', { class: 'run-next' }, c.title));
     if (c.details) card.append(h('p', {}, c.details));
     if (c.targetPaceSecKm) card.append(h('p', {}, 'Objectif : ', h('b', {}, paceText(c.targetPaceSecKm))));
-    if (full && c.explain) card.append(h('div', { class: 'recap-day' }, 'Explications'), ...c.explain.split('\n').filter((l) => l.trim()).map((l) => { // « Pourquoi ce jour : … » : l'intitulé en gras
+    if (full && c.explain) card.append(fold('why', 'Pourquoi cette séance ?', c.explain.split('\n').filter((l) => l.trim()).map((l) => { // « Pourquoi ce jour : … » : l'intitulé en gras
       const [, head, rest] = l.match(/^(.{1,45}?\s?:)(\s.*)$/) || [null, '', l];
       return h('p', { class: 'run-note' }, head && h('b', {}, head), rest);
-    }));
+    })));
     else if (c.reasons) card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + c.reasons));
     return card;
   }
@@ -304,11 +306,9 @@ function runSuggestionCard(full = false) {
     const adv = paceAdvice(s.ref);
     card.append(h('p', { class: 'muted' }, 'Dernière fois (' + dayLabel(runDay(s.ref), today).toLowerCase() + ') : ' + (s.ref.reps ? s.ref.reps.n + ' blocs à ' + paceText(s.ref.reps.paceSecKm) : runSummary(s.ref)) + '.'));
     if (adv) card.append(h('p', {}, 'Objectif : ', h('b', {}, paceText(adv.pace)), h('span', { class: 'muted small' }, '  ' + adv.text)));
-  } else if (s.type === 'tempo') {
-    card.append(h('p', { class: 'muted' }, 'Par exemple 3 × 10 min à ton allure seuil, 2 min de récupération. Titre conseillé dans Garmin : « … - Seuil 3x10 ».'));
   }
   card.append(h('p', { class: 'muted small' }, 'Pourquoi : ' + s.reasons.join(' ; ') + '.'));
-  if (full) card.append(h('p', { class: 'muted small' }, 'Claude écrit une proposition détaillée chaque matin vers 7 h ; elle est remplacée par ce calcul dès qu\'une nouvelle course arrive.'));
+  if (full) card.append(h('p', { class: 'muted small' }, 'Claude écrit une proposition détaillée chaque matin vers 7 h, et après une synchro Garmin qui apporte une nouvelle course.'));
   const monday = today - weekdayOf(today);
   const wk = runs.list.filter((r) => runDay(r) >= monday && runDay(r) <= today).length;
   card.append(h('p', { class: 'muted small' }, 'Cette semaine : ' + wk + ' course' + (wk > 1 ? 's' : '') + ' sur 3 à 4.' + (cycleRef() ? '' : ' Cycle de travail non réglé (Réglages).')));

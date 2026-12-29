@@ -7,6 +7,7 @@
 const GARMIN_ASK = 'garmin-demande.json';
 const GARMIN_ANSWER = 'garmin-etat.json';
 const GARMIN_WAIT = 5 * 60e3, GARMIN_EVERY = 5000;
+const ANALYSIS_WAIT = 6 * 60e3;
 const garminSync = { busy: false, text: null, bad: false }; // hors de l'affichage : l'écran est redessiné à chaque synchro
 
 async function writeGarminAsk(id) {
@@ -19,11 +20,11 @@ async function writeGarminAsk(id) {
   }
 }
 
-// réponse de la tâche à la demande id (une date ISO) -> 'ok', 'echec', ou null si elle n'a pas encore répondu
+// réponse de la tâche à la demande id (une date ISO) -> 'ok', 'analyse' (import réussi, analyse de Claude lancée), 'echec', ou null si elle n'a pas encore répondu
 // (une demande plus récente, faite sur un autre appareil, répond aussi à celle-ci)
 function garminAnswer(doc, id) {
   if (!doc || typeof doc.id !== 'string' || doc.id < id) return null;
-  return doc.ok === true ? 'ok' : 'echec';
+  return doc.ok !== true ? 'echec' : doc.analyse === true ? 'analyse' : 'ok';
 }
 
 async function syncGarmin(wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
@@ -46,10 +47,33 @@ async function syncGarmin(wait = (ms) => new Promise((r) => setTimeout(r, ms))) 
     const known = new Set(runs.list.map((r) => r.id));
     await fetchRuns();
     const n = runs.list.filter((r) => !known.has(r.id)).length;
-    show(false, n ? n + (n > 1 ? ' nouvelles courses reçues.' : ' nouvelle course reçue.')
+    const got = n ? n + (n > 1 ? ' nouvelles courses reçues.' : ' nouvelle course reçue.') : '';
+    if (answer === 'analyse') {
+      show(true, (got + ' Claude prépare l\'analyse et la prochaine séance : une à deux minutes.').trim());
+      const ready = await waitAnalysis(wait);
+      if (!sync.on) return show(false, null);
+      return show(false, (got + (ready ? ' Analyse et prochaine séance à jour.' : ' L\'analyse n\'est pas encore prête : elle arrivera à une prochaine synchronisation.')).trim(), !ready);
+    }
+    show(false, got ? got + ' Analyse déjà à jour.'
       : 'Aucune nouvelle course. S\'il en manque une, vérifie que ta montre l\'a bien envoyée à Garmin Connect.');
   } catch (e) {
     show(false, friendlyError(e), true);
+  }
+}
+
+// Une course vient d'arriver : le dépôt a lancé la tâche Claude. Attend sa proposition, faite d'après la dernière course -> true si reçue
+async function waitAnalysis(wait) {
+  const end = Date.now() + ANALYSIS_WAIT;
+  for (;;) {
+    const late = Date.now() > end;
+    try {
+      const f = await readRepoJson('suggestion.json');
+      const s = f && cleanSuggestion(f.doc());
+      const last = [...runs.list].sort((a, b) => (a.start < b.start ? 1 : -1))[0];
+      if (s && last && s.basedOnRunId === last.id) { runs.sug = s; runs.save(); return true; }
+    } catch (e) { if (!(e instanceof TypeError)) throw e; }
+    if (late || !sync.on) return false;
+    await wait(GARMIN_EVERY);
   }
 }
 
@@ -62,32 +86,39 @@ function garminCard() {
     h('p', { class: 'small ' + (garminSync.bad ? 'err' : 'muted'), role: 'status', hidden: !garminSync.text }, garminSync.text));
 }
 
+// partie repliée d'une carte ; l'état ouvert est gardé ici, car l'écran est redessiné à chaque synchro
+const foldOpen = {};
+const fold = (key, label, ...content) => h('details', { class: 'tablewrap', open: !!foldOpen[key], ontoggle: (e) => { foldOpen[key] = e.target.open; } },
+  h('summary', {}, label), ...content);
+
 // ---------- analyse de Claude ----------
 // Affichée même quand la proposition de séance est périmée : elle reste vraie pour les courses qu'elle couvre.
 function analysisCard() {
   const a = runs.sug && runs.sug.analysis;
   const card = h('div', { class: 'card' }, h('b', {}, 'Analyse de Claude'));
-  if (!a) { card.append(h('p', { class: 'muted' }, 'Pas encore d\'analyse : elle est écrite chaque matin vers 7 h, avec la proposition de séance.')); return card; }
+  if (!a) { card.append(h('p', { class: 'muted' }, 'Pas encore d\'analyse : elle est écrite chaque matin vers 7 h, et après l\'arrivée d\'une nouvelle course.')); return card; }
   const run = runs.list.find((r) => r.id === a.runId);
   const newer = run && runs.list.some((r) => r.start > run.start);
   const part = (title, text) => text && [h('div', { class: 'recap-day' }, title), h('p', { class: 'run-note' }, text)];
   const when = Date.parse(runs.sug.createdAt);
   setChildren(card, h('b', {}, 'Analyse de Claude'),
-    when && h('div', { class: 'muted small' }, 'Écrite le ' + fmtDate(when) + (newer ? ', avant ta dernière course' : '')),
-    part('Séance analysée' + (run ? ' · ' + dayLabel(runDay(run), dayNum(dayKeyOf(Date.now()))) : ''), a.last),
+    newer && h('div', { class: 'muted small' }, 'Écrite avant ta dernière course'),
+    h('p', { class: 'run-note' }, a.summary || (a.last || a.trend || a.watch).match(/^[\s\S]*?([.!?](?=\s)|$)/)[0]), // anciens fichiers : première phrase
+    fold('analysis', 'Lire l\'analyse', part('Séance analysée' + (run ? ' · ' + dayLabel(runDay(run), dayNum(dayKeyOf(Date.now()))) : ''), a.last),
     run && h('button', { class: 'linkbtn', onclick: () => viewRun(run) }, 'Voir cette séance ›'),
-    part('Tendance', a.trend), part('À surveiller', a.watch));
+    part('Tendance', a.trend), part('À surveiller', a.watch),
+    when && h('p', { class: 'muted small' }, 'Écrite le ' + fmtDate(when) + '.')));
   return card;
 }
 
-const rulesCard = () => h('details', { class: 'card tablewrap' }, h('summary', {}, 'Les règles suivies'),
-  h('ul', { class: 'rules' }, [
+const rulesCard = () => h('div', { class: 'card' }, fold('rules', 'Les règles suivies', h('ul', { class: 'rules' }, [
     '3 à ' + RUNS_PER_WEEK + ' courses par semaine, du lundi au dimanche.',
-    '1 fractionné par semaine, éventuellement 1 séance au seuil, le reste en endurance fondamentale.',
-    'Jamais deux séances dures de suite, et au moins 48 h entre elles.',
-    'Pas de séance dure un jour travaillé' + (cycleRef() ? '.' : ' (cycle non réglé dans les Réglages).'),
-    'Les fractionnés tournent. L\'allure progresse seulement si la dernière séance du même type s\'est bien passée.',
-  ].map((t) => h('li', {}, t))));
+    'Une seule séance rapide par semaine, le reste en endurance fondamentale.',
+    'Jamais deux séances rapides de suite, et au moins ' + HARD_GAP_DAYS + ' jours entre elles.',
+    'Pas de grosse séance de jambes dans les 2 à 3 jours avant une séance rapide (vérifié par Claude).',
+    'Pas de séance rapide un jour travaillé' + (cycleRef() ? '.' : ' (cycle non réglé dans les Réglages).'),
+    'Les fractionnés tournent. L\'allure progresse après deux séances rapides de suite réussies à 8/10 ou moins.',
+  ].map((t) => h('li', {}, t)))));
 
 // ---------- onglet ----------
 let courseView = 'conseils'; // 'conseils' | 'stats' | 'seances'

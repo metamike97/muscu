@@ -421,3 +421,4 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .gear svg { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
 .recap-day + .run-note { margin-top: 4px; }
 .rules li { display: block; background: none; box-shadow: none; border-radius: 0; padding: 10px 0 0; margin: 0; font-size: 0.9rem; }
+.races { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }

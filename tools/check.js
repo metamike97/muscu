@@ -135,15 +135,26 @@ assert.equal(s.type, 'ef');
 // course déjà faite aujourd'hui : on propose pour demain ; fractionné la veille : pas de séance dure
 s = nextRun([frac('2030-01-14')], '2030-01-14');
 assert.equal(s.day, dayNum('2030-01-15')); assert.equal(s.type, 'ef');
-// fractionné lundi, footing mardi : jeudi peut accueillir le seuil (48 h passées, dernière course facile)
+// fractionné lundi, footing mardi : une seule séance dure par semaine, donc footing jeudi
 s = nextRun([frac('2030-01-14'), ef('2030-01-15')], '2030-01-17');
-assert.equal(s.type, 'tempo');
+assert.equal(s.type, 'ef'); assert.match(s.reasons[0], /déjà faite/);
+// fractionné samedi, footing dimanche : lundi trop tôt (moins de 3 jours), mardi possible
+const satFrac = [frac('2030-01-12'), ef('2030-01-13')];
+assert.equal(nextRun(satFrac, '2030-01-14').type, 'ef'); assert.equal(nextRun(satFrac, '2030-01-15').type, 'frac');
+// blocs courts laissés de côté dans la rotation, sauf s'il n'y a rien d'autre
+const reps = (m) => ({ reps: { n: 6, m, paceSecKm: 250 } }), short = frac('2030-01-02', 'Ville - 12x400', reps(400));
+assert.equal(workoutKey(nextRun([frac('2030-01-08', 'Ville - 6x800', reps(800)), short, ef('2030-01-10')], '2030-01-14').ref), '6x800');
+assert.equal(workoutKey(nextRun([short, ef('2030-01-05')], '2030-01-14').ref), '12x400');
 // 4 courses cette semaine : rien avant lundi prochain
 s = nextRun(['2030-01-14', '2030-01-15', '2030-01-16', '2030-01-17'].map(ef), '2030-01-18');
 assert.equal(s.day, dayNum('2030-01-21'));
-// progression : ressenti 8/10 -> 2 s/km plus vite ; 9/10 -> même allure
-assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 8, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 248);
-assert.equal(run('paceAdvice')(frac('2030-01-09', 'x', { rpe: 9, reps: { n: 6, m: 800, paceSecKm: 250 } })).pace, 250);
+// progression : 2 s/km plus vite après deux séances dures de suite à 8/10 ou moins, sinon même allure
+const P = (d, rpe) => frac(d, 'Ville - 6x800', { rpe, ...reps(800) }), advice = (...l) => run('paceAdvice')(l[0], l).pace;
+assert.equal(advice(P('2030-01-02', 8), P('2030-01-09', 7)), 248);
+assert.equal(advice(P('2030-01-09', 8)), 250, 'une seule séance réussie');
+assert.equal(advice(P('2030-01-02', 8), P('2030-01-09', 9)), 250);
+assert.equal(advice(P('2030-01-09', 9), P('2030-01-02', 8)), 250);
+assert.equal(advice(P('2030-01-02', 8), P('2030-01-09', null)), 250, 'ressenti manquant');
 
 // zones et effet : gardés s'ils sont valides, sinon ignorés sans perdre la course
 const Z = (x) => R('2030-01-10T10:00', 'Ville Course à pied', x);
@@ -169,7 +180,7 @@ const an = (analysis) => run('cleanSuggestion')({ forDate: '2030-01-14', type: '
 assert.equal(an(undefined), null, 'ancien fichier sans analyse');
 assert.equal(an('texte'), null); assert.equal(an({ runId: 'a', last: 3 }), null, 'rien d\'exploitable');
 assert.equal(an({ runId: 7, trend: 't'.repeat(2000), autre: 1 }).trend.length, 1000);
-assert.deepEqual(Object.keys(an({ last: 'ok', autre: 1 })), ['runId', 'last', 'trend', 'watch'], 'champ inconnu écarté');
+assert.deepEqual(Object.keys(an({ last: 'ok', autre: 1 })), ['runId', 'summary', 'last', 'trend', 'watch'], 'champ inconnu écarté');
 
 // Course > Statistiques
 const E = (day, pace, zonesSec = [600, 1800, 100, 0, 0], x = {}) => R(day + 'T10:00', 'Ville Course à pied', { paceSecKm: pace, hrAvg: 145, zonesSec, ...x });
@@ -186,8 +197,17 @@ const long = run('measuredIntervals')([I(1000, 252, '5x2000')])[0].reps;
 assert.deepEqual([long.n, long.m, long.paceSecKm], [5, 2000, 252], 'tours automatiques de 1 km regroupés');
 assert.equal(run('measuredIntervals')([I(982, 244, '4x4')])[0].reps.m, 982, 'durée dans le titre : longueur mesurée');
 
+// temps projetés : il faut 2 séances à blocs longs sur 6 semaines, les blocs courts ne comptent pas
+const F = (day, m, paceSecKm) => R(day + 'T10:00', 'Ville - 5x' + m, { reps: { n: 5, m, paceSecKm } });
+const fcst = (list) => run('raceForecast')(list, dayNum('2030-01-20'));
+const fc = fcst([F('2030-01-15', 1000, 300), F('2030-01-08', 800, 310), F('2030-01-10', 400, 200), F('2029-11-01', 1000, 200)]);
+assert.equal(fc.n, 2); assert.equal(fc.block, 305); assert.deepEqual([...fc.k5], [1555, 1585]);
+assert.ok(fc.k10[0] > fc.k5[0] * 2.1 && fc.k10[1] > fc.k10[0]);
+assert.equal(fcst([F('2030-01-15', 1000, 300)]), null, 'une seule séance : pas de projection');
+assert.equal(run('rangeText')([1196, 1260]), "20'00 – 21'00");
+
 // synchronisation Garmin à la demande : faux dépôt GitHub, sans attente
-async function garminCase({ answer, news = [], ms = 0, askStatus = [201] }) {
+async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStatus = [201] }) {
   const calls = [], shas = [];
   let id = null, now = Date.parse('2030-01-14T10:00:00Z');
   const enc = (d) => ({ sha: 's' + calls.length, content: Buffer.from(JSON.stringify(d)).toString('base64') });
@@ -199,11 +219,12 @@ async function garminCase({ answer, news = [], ms = 0, askStatus = [201] }) {
     if (name === 'garmin-demande.json') return reply(200, enc({ id: 'x' }));
     if (name === 'garmin-etat.json') { const a = answer(id, calls.filter((c) => c === 'GET garmin-etat.json').length); if (a === 'coupure') throw new (run('TypeError'))('réseau'); return a ? reply(200, enc(a)) : reply(404); }
     if (name === 'runs.json') return reply(200, enc({ runs: [ef('2030-01-10'), ...news] }));
+    if (name === 'suggestion.json' && calls.filter((c) => c === 'GET suggestion.json').length >= sugAt) return reply(200, enc({ forDate: '2030-01-15', type: 'ef', title: 'Footing', basedOnRunId: '2030-01-13T10:00' }));
     return reply(404);
   };
   ctx.oldRun = ef('2030-01-10'); ctx.wait = async () => { now += ms || 5000; };
   await run(`(async () => { fetch = fakeFetch; currentTab = 'test'; sync.cfg = { repo: 'a/b', token: 'x' }; garminSync.busy = false; runs.list = [oldRun]; runs.sha = null; await syncGarmin(wait); })()`);
-  return { text: run('garminSync.text'), bad: run('garminSync.bad'), busy: run('garminSync.busy'), n: run('runs.list.length'), calls, shas };
+  return { text: run('garminSync.text'), bad: run('garminSync.bad'), busy: run('garminSync.busy'), sug: run('runs.sug'), n: run('runs.list.length'), calls, shas };
 }
 (async () => {
   run('var currentTab');
@@ -215,6 +236,11 @@ async function garminCase({ answer, news = [], ms = 0, askStatus = [201] }) {
   assert.match(g.text, /^Aucune nouvelle course/); assert.equal(g.bad, false);
   g = await garminCase({ answer: (id) => ({ id, ok: false }), news: [ef('2030-01-13')] });
   assert.match(g.text, /a échoué/); assert.equal(g.bad, true); assert.equal(g.n, 1);
+  // nouvelle course : l'app attend l'analyse de Claude, puis la montre ; sans réponse, elle rend la main
+  g = await garminCase({ answer: (id) => ({ id, ok: true, analyse: true }), news: [ef('2030-01-13')], sugAt: 4 });
+  assert.match(g.text, /^1 nouvelle course reçue\. Analyse et prochaine séance à jour/); assert.equal(g.sug.title, 'Footing'); assert.equal(g.bad, false);
+  g = await garminCase({ answer: (id) => ({ id, ok: true, analyse: true }), news: [ef('2030-01-13')] });
+  assert.match(g.text, /pas encore prête/); assert.equal(g.busy, false); assert.equal(g.n, 2);
   g = await garminCase({ answer: () => null });
   assert.match(g.text, /Pas de réponse/); assert.equal(g.busy, false, 'le bouton redevient utilisable');
   g = await garminCase({ answer: (id, n) => (n === 1 ? 'coupure' : { id, ok: true }) });

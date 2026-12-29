@@ -44,6 +44,20 @@ function measuredIntervals(list) {
   });
 }
 
+// Temps projetés sur 5 et 10 km : fourchette tirée de l'allure moyenne des blocs (750 m ou plus) des 3 dernières séances rapides,
+// sur 6 semaines -> { block (s/km), n, k5: [s, s], k10: [s, s] }, null s'il y en a moins de 2.
+// shortcut: marges prudentes choisies à la main (5 km = blocs + 6 à 12 s/km ; 10 km = 5 km x 2,195 à 2,24), à recaler sur un vrai test de 5 km.
+function raceForecast(list, today) {
+  const best = measuredIntervals(list).filter((r) => r.reps.m >= 750 && runDay(r) <= today && runDay(r) > today - 42)
+    .sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 3);
+  if (best.length < 2) return null;
+  const block = mean(best.map((r) => r.reps.paceSecKm));
+  const k5 = [(block + 6) * 5, (block + 12) * 5];
+  return { block, n: best.length, k5, k10: [k5[0] * 2.195, k5[1] * 2.24] };
+}
+const raceTime = (s) => { const r = Math.round(s / 10) * 10; return Math.floor(r / 60) + "'" + String(r % 60).padStart(2, '0'); };
+const rangeText = ([a, b]) => raceTime(a) + ' – ' + raceTime(b);
+
 const paceShort = (v) => paceText(Math.round(Math.abs(v))).replace('/km', '');
 const dayTime = (n) => n * DAY + DAY / 2; // midi UTC : bonne date affichée en France toute l'année
 
@@ -61,6 +75,15 @@ function renderRunProgress(container) {
   const table = (list, value) => h('details', { class: 'tablewrap' }, h('summary', {}, 'Voir les séances'),
     [...list].reverse().map((r) => h('div', { class: 'histset run-row', onclick: () => viewRun(r) },
       h('span', { class: 'muted' }, shortDate(Date.parse(r.start))), h('span', {}, value(r)))));
+
+  // --- temps projetés
+  const fc = raceForecast(runs.list, today);
+  const raceCard = h('div', { class: 'card' },
+    h('b', {}, 'Temps projetés'),
+    !fc ? h('p', { class: 'muted small' }, 'Il faut au moins 2 séances à blocs de 800 m ou plus sur 6 semaines.') : [
+      h('div', { class: 'races' }, [['5 km', fc.k5], ['10 km', fc.k10]].map(([label, t]) =>
+        h('div', {}, h('div', { class: 'muted small' }, label), h('div', { class: 'tile-v' }, rangeText(t))))),
+      h('p', { class: 'muted small' }, 'Estimation, pas une mesure : d\'après tes ' + fc.n + ' dernières séances à blocs longs (' + paceText(Math.round(fc.block)) + ' en moyenne). Le 10 km est le moins sûr. Un test de 5 km rendrait ces temps plus fiables.')]);
 
   // --- kilomètres par semaine
   const weeks = weeklyKm(runs.list, today, 12);
@@ -121,7 +144,7 @@ function renderRunProgress(container) {
         h('div', { class: 'wk-bar', role: 'img', 'aria-label': pct + ' % du temps' }, h('div', { class: 'wk-fill', style: 'width:' + pct + '%' })),
         h('b', { class: 'wk-n' }, pct + ' %')); })]);
 
-  setChildren(container, kmCard, seg(RUN_RANGES, runRange, (k) => { runRange = k; }), easyCard, intCard, zoneCard);
+  setChildren(container, raceCard, kmCard, seg(RUN_RANGES, runRange, (k) => { runRange = k; }), easyCard, intCard, zoneCard);
 
   // les graphiques se mesurent une fois dans le document
   const opts = { fmtVal: (v) => paceText(Math.round(-v)), fmtTick: paceShort, minStep: 5 };
