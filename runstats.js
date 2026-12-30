@@ -48,7 +48,7 @@ function measuredIntervals(list) {
 // sur 6 semaines -> { block (s/km), n, k5: [s, s], k10: [s, s] }, null s'il y en a moins de 2.
 // shortcut: marges prudentes choisies à la main (5 km = blocs + 6 à 12 s/km ; 10 km = 5 km x 2,195 à 2,24), à recaler sur un vrai test de 5 km.
 function raceForecast(list, today) {
-  const best = measuredIntervals(list).filter((r) => r.reps.m >= 750 && runDay(r) <= today && runDay(r) > today - 42)
+  const best = measuredIntervals(list).filter((r) => runType(r) === 'frac' && r.reps.m >= 750 && runDay(r) <= today && runDay(r) > today - 42)
     .sort((a, b) => (a.start < b.start ? 1 : -1)).slice(0, 3);
   if (best.length < 2) return null;
   const block = mean(best.map((r) => r.reps.paceSecKm));

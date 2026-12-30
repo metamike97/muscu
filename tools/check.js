@@ -137,10 +137,19 @@ s = nextRun([frac('2030-01-14')], '2030-01-14');
 assert.equal(s.day, dayNum('2030-01-15')); assert.equal(s.type, 'ef');
 // fractionné lundi, footing mardi : une seule séance dure par semaine, donc footing jeudi
 s = nextRun([frac('2030-01-14'), ef('2030-01-15')], '2030-01-17');
-assert.equal(s.type, 'ef'); assert.match(s.reasons[0], /déjà faite/);
+assert.equal(s.type, 'ef'); assert.match(s.reasons[0], /déjà fait/);
 // fractionné samedi, footing dimanche : lundi trop tôt (moins de 3 jours), mardi possible
 const satFrac = [frac('2030-01-12'), ef('2030-01-13')];
 assert.equal(nextRun(satFrac, '2030-01-14').type, 'ef'); assert.equal(nextRun(satFrac, '2030-01-15').type, 'frac');
+// seuil en plus du fractionné : seulement avec assez de zone 2 sur 28 jours (150 min par semaine et 75 % du temps)
+const easyRuns = (min, hardMin = 0) => ['2030-01-03', '2030-01-08', '2030-01-11', '2030-01-15'].map((d) => R(d + 'T10:00', 'Ville Course à pied', { zonesSec: [0, min * 60, hardMin * 60, 0, 0] }));
+const monFrac = frac('2030-01-14');
+s = nextRun([monFrac, ...easyRuns(150)], '2030-01-17'); assert.equal(s.type, 'tempo', 'base suffisante');
+s = nextRun([monFrac, ...easyRuns(149)], '2030-01-17'); assert.equal(s.type, 'ef'); assert.match(s.reasons.join(), /149 min/);
+assert.equal(nextRun([monFrac, ...easyRuns(150, 51)], '2030-01-17').type, 'ef', 'moins de 75 % en facile');
+assert.equal(nextRun([monFrac, ...easyRuns(150)], '2030-01-16').type, 'ef', 'moins de 3 jours après le fractionné');
+assert.equal(nextRun([frac('2030-01-13'), ...easyRuns(150)], '2030-01-17').type, 'frac', 'semaine sans fractionné : fractionné d\'abord');
+assert.equal(nextRun([monFrac, R('2030-01-17T10:00', 'Ville - seuil'), ...easyRuns(150)], '2030-01-20').type, 'ef', 'deux séances dures au plus');
 // blocs courts laissés de côté dans la rotation, sauf s'il n'y a rien d'autre
 const reps = (m) => ({ reps: { n: 6, m, paceSecKm: 250 } }), short = frac('2030-01-02', 'Ville - 12x400', reps(400));
 assert.equal(workoutKey(nextRun([frac('2030-01-08', 'Ville - 6x800', reps(800)), short, ef('2030-01-10')], '2030-01-14').ref), '6x800');
@@ -173,6 +182,15 @@ assert.equal(cs(lastEf, { forDate: '2030-01-13' }, '2030-01-14'), null, 'date pa
 assert.equal(cs(lastEf, {}, '2030-01-14', () => true), null, 'séance dure un jour travaillé : refusée');
 assert.equal(cs(lastEf, { type: 'ef' }, '2030-01-14', () => true).type, 'ef', 'footing un jour travaillé : accepté');
 assert.equal(cs([frac('2030-01-13')], { basedOnRunId: '2030-01-13T10:00' }, '2030-01-14'), null, 'deux séances dures de suite : refusée');
+assert.equal(cs(lastEf, { type: 'tempo' }, '2030-01-14'), null, 'seuil sans base de zone 2 : refusé');
+// séance rapide passée : footing ce jour-là (aujourd'hui ou plus tard), puis tout revient
+const skip = (day) => { ctx.skipDay = day; run('runs.skip = cleanDay(skipDay)'); };
+skip('2030-01-14');
+assert.equal(cs(lastEf, {}, '2030-01-14'), null, 'fractionné de Claude écarté'); assert.equal(cs(lastEf, { type: 'ef' }, '2030-01-14').type, 'ef');
+s = nextRun(lastEf, '2030-01-14'); assert.equal(s.type, 'ef'); assert.match(s.reasons[0], /passée/);
+s = nextRun(lastEf, '2030-01-13'); assert.deepEqual([s.type, s.day], ['ef', dayNum('2030-01-14')], 'passée la veille');
+assert.equal(nextRun(lastEf, '2030-01-15').type, 'frac', 'le lendemain : de nouveau proposée');
+skip('hier'); assert.equal(run('runs.skip'), null); assert.equal(cs(lastEf, {}, '2030-01-14').title, '6x800', 'annulée : la proposition revient');
 assert.equal(run('cleanSuggestion')({ type: 'sprint', forDate: '2030-01-14', title: 'x' }), null, 'type inconnu refusé');
 
 // analyse de Claude : facultative, filtrée champ par champ
@@ -251,5 +269,14 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   assert.equal(g.shas.length, 2, 'écriture concurrente : réessayée'); assert.equal(g.bad, false);
   g = await garminCase({ answer: () => null, askStatus: [401] });
   assert.match(g.text, /Jeton invalide/); assert.equal(g.bad, true);
+  // passer la séance : retenue seulement si le dépôt l'a bien enregistrée, relue à la synchro
+  const skipCase = async (status) => { let put = null;
+    ctx.fakeFetch = async (url, o = {}) => { if (o.method === 'PUT') { put = JSON.parse(Buffer.from(JSON.parse(o.body).content, 'base64')); return { ok: status < 300, status, json: async () => ({ message: '' }) }; }
+      return put && url.endsWith('seance-passee.json') ? { ok: true, status: 200, json: async () => ({ sha: 's', content: Buffer.from(JSON.stringify(put)).toString('base64') }) } : { ok: false, status: 404, json: async () => ({}) }; };
+    await run(`(async () => { fetch = fakeFetch; toast = refreshView = () => {}; runs.skip = null; await setSkip('2030-01-14'); })()`);
+    return { put, skip: run('runs.skip'), busy: run('skipBusy') }; };
+  assert.deepEqual(await skipCase(401), { put: { day: '2030-01-14' }, skip: null, busy: false }, 'échec : rien ne change');
+  assert.equal((await skipCase(201)).skip, '2030-01-14');
+  run('runs.skip = null'); await run('fetchRuns()'); assert.equal(run('runs.skip'), '2030-01-14', 'relue depuis le dépôt');
   console.log('OK : toutes les vérifications passent');
 })().catch((e) => { console.error(e); process.exit(1); });

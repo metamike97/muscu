@@ -10,16 +10,6 @@ const GARMIN_WAIT = 5 * 60e3, GARMIN_EVERY = 5000;
 const ANALYSIS_WAIT = 6 * 60e3;
 const garminSync = { busy: false, text: null, bad: false }; // hors de l'affichage : l'écran est redessiné à chaque synchro
 
-async function writeGarminAsk(id) {
-  for (let attempt = 0; ; attempt++) {
-    const old = await readRepoJson(GARMIN_ASK);
-    const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/' + GARMIN_ASK, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Demande de synchro Garmin', content: b64enc(JSON.stringify({ id })), ...(old && { sha: old.sha }) }) });
-    if (r.ok) return;
-    if (r.status !== 409 || attempt >= 3) throw await apiFail(r);
-  }
-}
-
 // réponse de la tâche à la demande id (une date ISO) -> 'ok', 'analyse' (import réussi, analyse de Claude lancée), 'echec', ou null si elle n'a pas encore répondu
 // (une demande plus récente, faite sur un autre appareil, répond aussi à celle-ci)
 function garminAnswer(doc, id) {
@@ -33,7 +23,7 @@ async function syncGarmin(wait = (ms) => new Promise((r) => setTimeout(r, ms))) 
   show(true, 'Import en cours chez GitHub : compte environ une minute. Tu peux continuer à utiliser l\'app.');
   try {
     const id = new Date().toISOString(), end = Date.now() + GARMIN_WAIT;
-    await writeGarminAsk(id);
+    await writeRepoJson(GARMIN_ASK, { id }, 'Demande de synchro Garmin');
     let answer = null;
     while (!answer) {
       await wait(GARMIN_EVERY);
@@ -111,13 +101,14 @@ function analysisCard() {
   return card;
 }
 
-const rulesCard = () => h('div', { class: 'card' }, fold('rules', 'Les règles suivies', h('ul', { class: 'rules' }, [
+const rulesCard = (b = zone2Base(runs.list, dayNum(dayKeyOf(Date.now())))) => h('div', { class: 'card' }, fold('rules', 'Les règles suivies', h('ul', { class: 'rules' }, [
     '3 à ' + RUNS_PER_WEEK + ' courses par semaine, du lundi au dimanche.',
-    'Une seule séance rapide par semaine, le reste en endurance fondamentale.',
+    'Un fractionné par semaine, le reste en endurance fondamentale.',
+    'Un seuil en plus seulement avec ' + BASE_MIN + ' min de zone 2 par semaine et ' + BASE_PCT + ' % du temps en facile, sur 4 semaines. Tu en es à ' + b.min + ' min et ' + b.pct + ' %.',
     'Jamais deux séances rapides de suite, et au moins ' + HARD_GAP_DAYS + ' jours entre elles.',
     'Pas de grosse séance de jambes dans les 2 à 3 jours avant une séance rapide (vérifié par Claude).',
     'Pas de séance rapide un jour travaillé' + (cycleRef() ? '.' : ' (cycle non réglé dans les Réglages).'),
-    'Les fractionnés tournent. L\'allure progresse après deux séances rapides de suite réussies à 8/10 ou moins.',
+    'Les fractionnés tournent. L\'allure progresse après deux fractionnés de suite réussis à 8/10 ou moins.',
   ].map((t) => h('li', {}, t)))));
 
 // ---------- onglet ----------
