@@ -1,13 +1,13 @@
 // Service worker : garde tous les fichiers de l'app en cache pour fonctionner hors ligne.
 // VERSION est réécrite automatiquement par tools/stamp.py (hash du contenu) avant chaque déploiement :
 // un nouveau VERSION = un nouveau cache = les appareils récupèrent la nouvelle version.
-const VERSION = 'ea9eef2aab';
+const VERSION = 'c2d77d4178';
 const CACHE = 'muscu-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'translations.js', 'store.js', 'ui.js', 'library.js', 'customex.js', 'muscles.js', 'bodymap.js', 'plates.js', 'progression.js', 'circuits.js', 'sessions.js', 'charts.js', 'progress.js', 'records.js', 'calendar.js', 'weight.js', 'backup.js', 'sync.js', 'runs.js', 'runstats.js', 'course.js', 'app.js',
   'data/exercises_slim.json', 'data/noms_fr.json',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'icons/disques-192.png', 'icons/disques-512.png', 'icons/disques-180.png',
 ];
 
 self.addEventListener('install', (e) => {

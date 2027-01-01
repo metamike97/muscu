@@ -40,6 +40,6 @@ def png(size, path):
     open(path, 'wb').write(data)
     print(path, len(data), 'octets')
 
-png(180, 'icons/apple-touch-icon.png')
-png(192, 'icons/icon-192.png')
-png(512, 'icons/icon-512.png')
+png(180, 'icons/disques-180.png')
+png(192, 'icons/disques-192.png')
+png(512, 'icons/disques-512.png')
