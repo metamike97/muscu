@@ -1,34 +1,32 @@
-# Dessine l'icône (haltère blanc sur fond bleu) et l'écrit en PNG, sans bibliothèque externe.
+# Dessine l'icône (barre chargée de disques de plus en plus grands) et l'écrit en PNG, sans bibliothèque externe.
 import struct, zlib
 
-BG = (37, 99, 235)      # bleu de l'app
-FG = (255, 255, 255)
+BG = (17, 20, 24)
 
-# rectangles arrondis de l'haltère, en coordonnées 0..1 : (x0, y0, x1, y1, rayon)
+# rectangles arrondis, du fond vers l'avant, sur une grille de 512 : (x, y, largeur, hauteur, rayon, couleur)
 SHAPES = [
-    (0.22, 0.465, 0.78, 0.535, 0.03),   # barre
-    (0.30, 0.30, 0.38, 0.70, 0.03),     # disque intérieur gauche
-    (0.62, 0.30, 0.70, 0.70, 0.03),     # disque intérieur droit
-    (0.20, 0.38, 0.28, 0.62, 0.03),     # disque extérieur gauche
-    (0.72, 0.38, 0.80, 0.62, 0.03),     # disque extérieur droit
+    (56, 240, 400, 32, 16, (142, 153, 168)),    # barre
+    (104, 196, 56, 120, 18, (31, 111, 214)),    # disques
+    (174, 160, 56, 192, 18, (64, 156, 255)),
+    (244, 122, 56, 268, 18, (166, 208, 255)),
+    (314, 84, 56, 344, 18, (255, 122, 26)),
 ]
 
-def inside(x, y):
-    for x0, y0, x1, y1, r in SHAPES:
-        cx, cy = min(max(x, x0 + r), x1 - r), min(max(y, y0 + r), y1 - r)
-        if x0 <= x <= x1 and y0 <= y <= y1 and (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
-            return True
-    return False
+def color(x, y):
+    for x0, y0, w, h, r, c in reversed(SHAPES):
+        cx, cy = min(max(x, x0 + r), x0 + w - r), min(max(y, y0 + r), y0 + h - r)
+        if x0 <= x <= x0 + w and y0 <= y <= y0 + h and (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
+            return c
+    return BG
 
 def render(size, aa=3):
     rows = []
     for py in range(size):
         row = bytearray([0])  # filtre PNG "aucun"
         for px in range(size):
-            hits = sum(inside((px + (i + .5) / aa) / size, (py + (j + .5) / aa) / size)
-                       for i in range(aa) for j in range(aa))
-            t = hits / (aa * aa)
-            row += bytes(round(BG[k] + (FG[k] - BG[k]) * t) for k in range(3))
+            dots = [color((px + (i + .5) / aa) * 512 / size, (py + (j + .5) / aa) * 512 / size)
+                    for i in range(aa) for j in range(aa)]
+            row += bytes(round(sum(d[k] for d in dots) / len(dots)) for k in range(3))
         rows.append(bytes(row))
     return b''.join(rows)
 
