@@ -306,16 +306,64 @@ function openFoodForm(food, done) {
     stored && h('button', { class: 'btn danger wide', onclick: () => { if (confirm('Supprimer ce produit de ta liste ? Ton journal ne change pas.')) { nutri.putFood(food.c, null); ov.close(); done(null); } } }, 'Supprimer de mes produits')));
 }
 
+// calories laissées aux glucides et aux lipides une fois les protéines déduites (4 kcal/g), ou null si l'une des deux manque
+const goalRest = (k, p) => (k == null || p == null ? null : k - 4 * p);
+// share : % de ce reste donné aux glucides (4 kcal/g), le complément aux lipides (9 kcal/g) → grammes
+const goalGrams = (rest, share) => ({ g: Math.round(rest * share / 400), l: Math.round(rest * (100 - share) / 900) });
+
+// Les cases se répondent : calories et protéines fixent le reste ; un % ou un grammage fixe la répartition, et le reste suit.
 function openGoals() {
   const ov = overlay(), cur = nutri.doc.goals || {};
-  const inputs = {}, check = h('p', { class: 'muted', 'aria-live': 'polite' });
-  // 4 kcal par g de protéines et de glucides, 9 par g de lipides : signale des objectifs qui ne collent pas entre eux
-  const compare = () => {
-    const [k, p, g, l] = MACROS.map(([key]) => parseNum(inputs[key].value));
-    check.textContent = [p, g, l].includes(null) ? 'Seules les calories sont obligatoires.' : 'Tes macros font ' + kcalText(4 * p + 4 * g + 9 * l) + (k ? ', pour un objectif de ' + kcalText(k) : '') + '.';
+  const check = h('p', { class: 'muted', 'aria-live': 'polite' });
+  const box = (value, oninput) => h('input', { type: 'text', inputMode: 'decimal', value: fmtNum(value), autocomplete: 'off', oninput, onfocus: (e) => e.target.select() });
+  const inputs = { k: box(cur.k, () => link()), p: box(cur.p, () => link()), g: box(cur.g, () => fromGrams('g', 4)), l: box(cur.l, () => fromGrams('l', 9)) };
+  const pct = { g: box(null, () => fromPct('g')), l: box(null, () => fromPct('l')) };
+  const val = (el) => parseNum(el.value), rest = () => goalRest(val(inputs.k), val(inputs.p));
+  let share = cur.g != null && cur.l != null && cur.g + cur.l > 0 ? 400 * cur.g / (4 * cur.g + 9 * cur.l) : null; // % des glucides, null : pas encore choisi
+  const set = (el, v, typing) => { if (el !== typing) el.value = fmtNum(v); }; // jamais la case en cours de saisie
+  const showPct = (typing) => { const g = share == null ? null : Math.round(share); set(pct.g, g, typing); set(pct.l, g == null ? null : 100 - g, typing); };
+  // recalcule tout ce qui découle de la répartition
+  function link(typing) {
+    const r = rest();
+    if (r != null && r >= 0 && share != null) {
+      const ok = share >= 0 && share <= 100, x = ok ? goalGrams(r, share) : { g: null, l: null };
+      set(inputs.g, x.g, typing); set(inputs.l, x.l, typing);
+      if (!ok) for (const el of Object.values(pct)) set(el, null, typing); // une seule case reste remplie : celle à corriger
+    }
+    explain();
+  }
+  function fromPct(key) {
+    const v = val(pct[key]);
+    share = v == null ? null : key === 'g' ? v : 100 - v;
+    set(pct[key === 'g' ? 'l' : 'g'], v == null ? null : round1(100 - v), pct[key]);
+    if (share == null) { inputs.g.value = inputs.l.value = ''; }
+    link(pct[key]);
+  }
+  function fromGrams(key, kcal) {
+    const v = val(inputs[key]), r = rest();
+    if (r == null || r <= 0) return explain(); // sans calories ni protéines, les grammes restent libres
+    const part = v == null ? null : 100 * v * kcal / r;
+    share = part == null ? null : key === 'g' ? part : 100 - part;
+    showPct();
+    if (share == null) inputs[key === 'g' ? 'l' : 'g'].value = '';
+    link(inputs[key]);
+  }
+  const problem = () => {
+    const r = rest();
+    if (r != null && r < 0) return 'Les protéines dépassent à elles seules les calories.';
+    if (r != null && share != null && (share < 0 || share > 100)) return 'Cette valeur dépasse les ' + kcalText(r) + ' qui restent après les protéines.';
+    return null;
   };
-  for (const [key] of MACROS) inputs[key] = h('input', { type: 'text', inputMode: 'decimal', value: fmtNum(cur[key]), autocomplete: 'off', oninput: compare });
+  function explain() {
+    const r = rest(), bad = problem(), ready = r != null && r >= 0;
+    for (const el of Object.values(pct)) el.disabled = !ready;
+    const g = val(inputs.g), l = val(inputs.l), gap = ready && g != null && l != null ? Math.round(4 * g + 9 * l - r) : 0; // anciens objectifs, saisis sans ce calcul
+    check.className = bad ? 'err' : 'muted';
+    check.textContent = bad || (r == null ? 'Entre les calories et les protéines pour répartir le reste. Seules les calories sont obligatoires.'
+      : 'Protéines : ' + kcalText(4 * val(inputs.p)) + '. Reste ' + kcalText(r) + ' à répartir entre glucides et lipides.' + (Math.abs(gap) > 20 ? ' Les grammes ci-dessous font ' + kcalText(Math.abs(gap)) + (gap > 0 ? ' de trop' : ' de moins') + ' : touche un pourcentage et ressaisis-le pour les ajuster.' : ''));
+  }
   const save = () => {
+    if (problem()) return toast(problem());
     const goals = { u: Date.now() };
     for (const [key, label] of MACROS) {
       const raw = inputs[key].value.trim(), v = fin(parseNum(raw), key === 'k' ? 1 : 0, key === 'k' ? 20000 : 2000);
@@ -327,9 +375,12 @@ function openGoals() {
     toast('Objectifs enregistrés');
     ov.close();
   };
-  compare();
+  const field = (label, el) => h('label', { class: 'field' }, h('span', { class: 'muted' }, label), el);
+  showPct(); explain(); // les objectifs déjà enregistrés s'affichent tels quels
   ov.el.append(h('div', { class: 'pad' },
     h('div', { class: 'row between' }, h('h1', { class: 'grow' }, 'Objectifs'), h('button', { class: 'btn', onclick: () => ov.close() }, 'Annuler')),
-    h('div', { class: 'card goals' }, MACROS.map(([key, label, unit]) => h('label', { class: 'field' }, h('span', { class: 'muted' }, label + ' (' + unit + ' par jour)'), inputs[key])), check),
+    h('div', { class: 'card goals' }, field('Calories (kcal par jour)', inputs.k), field('Protéines (g par jour)', inputs.p), check),
+    h('div', { class: 'card goals' }, h('b', {}, 'Répartition du reste'),
+      h('div', { class: 'split' }, field('Glucides (%)', pct.g), field('Glucides (g)', inputs.g), field('Lipides (%)', pct.l), field('Lipides (g)', inputs.l))),
     h('button', { class: 'btn primary wide', onclick: save }, 'Enregistrer')));
 }

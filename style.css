@@ -445,3 +445,6 @@ button.wk { width: 100%; min-height: 44px; font: inherit; color: var(--text); te
 .goals input[type=text] { width: 100%; font-size: 16px; }
 .muted a { color: var(--accent); }
 .chips + .food-total, .food-add + [aria-live] { margin-top: 12px; }
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.split .field { margin: 0 !important; }
+.split input:disabled { opacity: 0.45; }

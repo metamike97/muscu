@@ -363,6 +363,9 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   ctx.img = { data: px, width: iw, height: ih, colorSpace: 'srgb' };
   const read = await run(`(async () => { await ZX.prepareZXingModule({ overrides: { wasmBinary: wasmBytes }, fireImmediately: true }); return ZX.readBarcodes(img, { formats: ['EAN13', 'EAN8', 'UPCA'], maxNumberOfSymbols: 1, tryHarder: true }); })()`);
   assert.equal(read[0] && cleanCode(read[0].text), '3017620422003', 'lecture du code-barres');
+  // objectifs : le reste après les protéines se partage en % entre glucides et lipides
+  assert.equal(run('goalRest(2000, 100)'), 1600); assert.equal(run('goalRest(2000, null)'), null); assert.equal(run('goalRest(300, 100)'), -100);
+  assert.deepEqual(J(run('goalGrams(1600, 50)')), { g: 200, l: 89 }); assert.deepEqual(J(run('goalGrams(1600, 100)')), { g: 400, l: 0 }); assert.deepEqual(J(run('goalGrams(0, 40)')), { g: 0, l: 0 });
   // ---------- recettes (données inventées) : 500 g, 1000 kcal, 50 P, 100 G, 40 L ----------
   const ing = (n, q, v, over) => ({ n, q, v, ...over }), items = [ing('A', 400, [150, 10, 20, 3]), ing('B', 100, [400, 10, 20, 28])];
   const share = (r, i) => J(run('shareFood')({ n: 'Plat', items, ...r }, i)), eat = (r, i) => J(run('nutriTotal')([share(r, i)]));
