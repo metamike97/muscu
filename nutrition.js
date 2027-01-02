@@ -250,21 +250,6 @@ function openFoodForm(food, done) {
     check.className = oddFood(values()) ? 'err small' : 'muted small';
     check.textContent = oddFood(values()) ? 'Les calories ne correspondent pas aux macros. Vérifie que tu as lu les kcal (pas les kJ) et la colonne « pour 100 g ».' : 'Recopie la colonne « pour 100 g » (ou 100 ml). Laisse vide ce qui n\'est pas indiqué.';
   }
-  // lecture de l'étiquette : remplit les champs, ou propose les lectures possibles
-  const fill = (v) => { inputs.forEach((el, i) => { el.value = fmtNum(v[i]); }); compare(); };
-  const read = h('div', { role: 'status' });
-  let wait, filled = false;
-  const label = h('textarea', { rows: 2, placeholder: 'Texte du tableau', 'aria-label': 'Texte du tableau nutritionnel', autocomplete: 'off', spellcheck: false, oninput: () => { clearTimeout(wait); wait = setTimeout(readText, 400); } });
-  function readText() {
-    if (!label.value.trim()) return setChildren(read);
-    const found = readLabel(label.value);
-    if (filled) { fill([]); filled = false; } // efface la lecture précédente, pas une saisie à la main
-    const show = (v) => { fill(v); filled = true; setChildren(read, h('p', {}, 'Valeurs remplies ci-dessous. Compare-les avec l\'étiquette avant d\'enregistrer.')); };
-    if (!found.length) return setChildren(read, h('p', { class: 'err small' }, 'Je n\'ai pas reconnu les valeurs. Cadre seulement le tableau, bien à plat, ou remplis les champs à la main.'));
-    if (found.length === 1 || found[0].lead >= 0.03) return show(found[0].v);
-    setChildren(read, h('p', {}, 'Plusieurs lectures possibles. Touche celle de l\'étiquette, ou remplis à la main :'),
-      found.map((f) => h('button', { class: 'food-row', onclick: () => show(f.v) }, h('span', { class: 'grow' }, macroText(f.v)), h('span', { class: 'food-k' }, kcalText(f.v[0])))));
-  }
   const save = () => {
     if (!name.value.trim()) return toast('Donne un nom au produit');
     const out = [];
@@ -281,8 +266,6 @@ function openFoodForm(food, done) {
   compare();
   ov.el.append(h('div', { class: 'pad' },
     h('div', { class: 'row between' }, h('h1', { class: 'grow' }, stored ? 'Corriger' : 'Nouveau produit'), h('button', { class: 'btn', onclick: () => ov.close() }, 'Annuler')),
-    h('div', { class: 'card' }, h('b', {}, 'Lire l\'étiquette'),
-      h('p', { class: 'muted small' }, 'Touche la zone ci-dessous, puis « Numériser du texte » (touche-la une deuxième fois si le menu n\'apparaît pas). Vise le tableau et touche « Insérer ».'), label, read),
     h('div', { class: 'card goals' }, h('label', { class: 'field' }, h('span', { class: 'muted' }, 'Nom'), name),
       MACROS.map(([, label, unit], i) => h('label', { class: 'field' }, h('span', { class: 'muted' }, label + ' (' + unit + ' pour 100 g)'), inputs[i])), check),
     h('button', { class: 'btn primary wide', onclick: save }, 'Enregistrer'),

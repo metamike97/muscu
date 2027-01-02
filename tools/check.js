@@ -7,7 +7,6 @@
 //   - courses (runs.js) : type de séance d'après le titre, cycle de travail, prochaine course proposée
 //   - nutrition (nutrition.js) : données reçues, fusion, totaux, recherche, synchro en cas d'écriture concurrente
 //   - scan (scan.js) : numéros valides, fiches Open Food Facts, produits gardés, lecture d'un vrai code-barres par le lecteur fourni
-//   - étiquette (label.js) : valeurs retrouvées dans le texte d'un tableau, quel que soit l'ordre des colonnes
 //   - synchro Garmin à la demande (course.js) : réponses de la tâche, échec, silence, coupure réseau
 const fs = require('fs');
 const path = require('path');
@@ -23,7 +22,7 @@ const ctx = vm.createContext({
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   navigator: { userAgent: '' }, document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'label.js', 'scan.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'scan.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -363,17 +362,6 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   ctx.img = { data: px, width: iw, height: ih, colorSpace: 'srgb' };
   const read = await run(`(async () => { await ZX.prepareZXingModule({ overrides: { wasmBinary: wasmBytes }, fireImmediately: true }); return ZX.readBarcodes(img, { formats: ['EAN13', 'EAN8', 'UPCA'], maxNumberOfSymbols: 1, tryHarder: true }); })()`);
   assert.equal(read[0] && cleanCode(read[0].text), '3017620422003', 'lecture du code-barres');
-  // ---------- étiquette (valeurs inventées) ----------
-  const label = (t) => J(run('readLabel')(t)), want = [374, 9, 52, 14];
-  const names = ['Énergie', 'Matières grasses', 'dont acides gras saturés', 'Glucides', 'dont sucres', 'Fibres alimentaires', 'Protéines', 'Sel'];
-  const c100 = ['1565 kJ\n374 kcal', '14 g', '3,1 g', '52 g', '21 g', '2,0 g', '9,0 g', '0,80 g'], c30 = ['470 kJ\n112 kcal', '4,2 g', '0,9 g', '15,6 g', '6,3 g', '0,6 g', '2,7 g', '0,24 g'];
-  const first = (t, msg) => { const r = label(t); assert.ok(r.length && (r.length === 1 || r[0].lead >= 0.03), msg + ' : réponse nette'); assert.deepEqual(r[0].v, want, msg); };
-  first('Pour 100 g\n' + names.map((n, i) => n + ' ' + c100[i].replace('\n', ' / ')).join('\n'), 'ligne par ligne');
-  first('Pour 100 g  Par portion de 30 g\n' + names.map((n, i) => n + ' ' + c100[i].replace('\n', ' / ') + ' ' + c30[i].replace('\n', ' / ')).join('\n'), 'deux colonnes, ligne par ligne');
-  first(names.join('\n') + '\nPour 100 g\n' + c100.join('\n') + '\nPar portion de 30 g\n' + c30.join('\n'), 'colonne par colonne');
-  assert.ok(label(names.join('\n') + '\nPar portion de 30 g\n' + c30.join('\n') + '\nPour 100 g\n' + c100.join('\n')).some((r) => String(r.v) === String(want)), 'portion en premier');
-  for (const none of ['', 'Ingrédients : sucre 20 %, farine', 'À conserver à 4 °C, 380 g, 12/05/2030', 'kcal kJ g g g', '9'.repeat(6000), '1 '.repeat(3000)]) assert.deepEqual(label(none), [], none.slice(0, 20));
-  const t0 = Date.now(); label('500 kcal 2092 kJ ' + Array.from({ length: 900 }, (_, i) => (i * 7) % 60 + ' g').join(' ')); assert.ok(Date.now() - t0 < 1500, 'texte très long : pas de blocage (' + (Date.now() - t0) + ' ms)');
   // tous les fichiers de la page sont dans le cache hors ligne, et existent
   const assets = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const ASSETS = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((a) => a.slice(1, -1));
   for (const a of assets) assert.ok(fs.existsSync(path.join(root, a)), a);
