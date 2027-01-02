@@ -1,11 +1,12 @@
 // Service worker : garde tous les fichiers de l'app en cache pour fonctionner hors ligne.
 // VERSION est réécrite automatiquement par tools/stamp.py (hash du contenu) avant chaque déploiement :
 // un nouveau VERSION = un nouveau cache = les appareils récupèrent la nouvelle version.
-const VERSION = '1016558c47';
+const VERSION = 'dd47a4f61d';
 const CACHE = 'muscu-' + VERSION;
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'translations.js', 'store.js', 'ui.js', 'library.js', 'customex.js', 'muscles.js', 'bodymap.js', 'plates.js', 'progression.js', 'circuits.js', 'sessions.js', 'charts.js', 'progress.js', 'records.js', 'calendar.js', 'weight.js', 'backup.js', 'sync.js', 'runs.js', 'runstats.js', 'course.js', 'nutrition.js', 'app.js',
+  'translations.js', 'store.js', 'ui.js', 'library.js', 'customex.js', 'muscles.js', 'bodymap.js', 'plates.js', 'progression.js', 'circuits.js', 'sessions.js', 'charts.js', 'progress.js', 'records.js', 'calendar.js', 'weight.js', 'backup.js', 'sync.js', 'runs.js', 'runstats.js', 'course.js', 'nutrition.js', 'label.js', 'scan.js', 'app.js',
+  'vendor/zxing/zxing.js', 'vendor/zxing/zxing_reader.wasm',
   'data/exercises_slim.json', 'data/noms_fr.json', 'data/aliments.json',
   'icons/disques-192.png', 'icons/disques-512.png', 'icons/disques-180.png',
 ];

@@ -103,7 +103,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
 }
 .libhead::before, .sess-head::before { content: ''; position: absolute; left: -8px; right: -8px; bottom: 100%; height: calc(9px + env(safe-area-inset-top)); background: linear-gradient(var(--bg) 60%, transparent); pointer-events: none; }
 /* boutons et champs posés sur le verre : fond plein, lisible quel que soit le contenu qui passe dessous */
-.libhead .btn, .libhead input, .libhead select, .sess-head .btn:not(.primary) { background: linear-gradient(var(--fill), var(--fill)) var(--card); }
+.libhead .btn:not(.primary), .libhead input, .libhead select, .sess-head .btn:not(.primary) { background: linear-gradient(var(--fill), var(--fill)) var(--card); }
 .libhead .muted, .sess-head .muted { color: var(--text); } /* texte secondaire trop pâle sur le verre quand du contenu coloré passe dessous */
 
 /* bibliothèque */
@@ -437,3 +437,9 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .goals .field + .field { margin-top: 10px; }
 .field input[inputmode] { width: 100%; font-size: 16px; }
 .card > .field + [aria-live] { margin-top: 12px; }
+.food-tools { gap: 10px; margin-top: 10px; }
+.scan-box { overflow: hidden; margin: 12px 0; border-radius: 22px; background: #000; aspect-ratio: 4 / 3; }
+.scan-video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.goals input[type=text] { width: 100%; font-size: 16px; }
+.muted a { color: var(--accent); }
+.card textarea { width: 100%; margin: 4px 0 8px; padding: 10px 12px; font: inherit; font-size: 16px; color: var(--text); background: var(--fill); border: 1px solid transparent; border-radius: 12px; resize: vertical; }

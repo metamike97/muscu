@@ -6,6 +6,8 @@
 //   - mergeDocs : fusion de la synchro (suppressions, versions les plus récentes, champs absents d'un ancien fichier)
 //   - courses (runs.js) : type de séance d'après le titre, cycle de travail, prochaine course proposée
 //   - nutrition (nutrition.js) : données reçues, fusion, totaux, recherche, synchro en cas d'écriture concurrente
+//   - scan (scan.js) : numéros valides, fiches Open Food Facts, produits gardés, lecture d'un vrai code-barres par le lecteur fourni
+//   - étiquette (label.js) : valeurs retrouvées dans le texte d'un tableau, quel que soit l'ordre des colonnes
 //   - synchro Garmin à la demande (course.js) : réponses de la tâche, échec, silence, coupure réseau
 const fs = require('fs');
 const path = require('path');
@@ -21,7 +23,7 @@ const ctx = vm.createContext({
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   navigator: { userAgent: '' }, document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'label.js', 'scan.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -283,11 +285,11 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   const J = (x) => JSON.parse(JSON.stringify(x));
   const food = (u, over) => ({ d: '2030-01-14', m: 1, n: 'Riz', q: 150, v: [145, 3, 32, 0.5], u, ...over });
   const cleanNutri = (x) => J(run('cleanNutri')(x)), mergeNutri = (a, b) => J(run('mergeNutri')(a, b));
-  assert.deepEqual(cleanNutri('n\'importe quoi'), { goals: null, log: {} });
+  assert.deepEqual(cleanNutri('n\'importe quoi'), { goals: null, log: {}, foods: {} });
   assert.deepEqual(Object.keys(cleanNutri({ log: { ok: food(1), 'a b': food(1), jour: food(1, { d: 'hier' }), repas: food(1, { m: 9 }), poids: food(1, { q: -5 }), kcal: food(1, { v: [null, 1, 1, 1] }), del: { x: 1, u: 2, n: 'reste' } } }).log), ['ok', 'del']);
   assert.deepEqual(cleanNutri({ log: { a: food(1, { v: [145, null, 320, 0] }) } }).log.a.v, [145, null, null, 0], 'macro absente ou impossible : inconnue, pas 0');
   assert.equal(cleanNutri({ goals: { k: 0, u: 1 } }).goals, null);
-  const m1 = { goals: { k: 2000, u: 5 }, log: { a: food(1), b: { x: 1, u: 9 } } }, m2 = { goals: { k: 2100, u: 6 }, log: { b: food(3), c: food(4) } };
+  const m1 = cleanNutri({ goals: { k: 2000, u: 5 }, log: { a: food(1), b: { x: 1, u: 9 } } }), m2 = cleanNutri({ goals: { k: 2100, u: 6 }, log: { b: food(3), c: food(4) } });
   for (const m of [mergeNutri(m1, m2), mergeNutri(m2, m1)]) {
     assert.deepEqual(Object.keys(m.log).sort(), ['a', 'b', 'c']); assert.equal(m.log.b.x, 1, 'supprimé : ne revient pas'); assert.equal(m.goals.k, 2100);
   }
@@ -322,6 +324,56 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   // export puis import
   const back = run(`store.load(); nutri.doc = cleanNutri({ goals: { k: 2000, u: 1 }, log: { a: ${JSON.stringify(food(1))} } }); parseBackup(JSON.stringify(buildBackup())).nutrition`);
   assert.deepEqual(J(back), J(run('nutri.doc')), 'aller-retour de la sauvegarde');
+  // ---------- scan ----------
+  const cleanCode = run('cleanCode');
+  assert.equal(cleanCode('3017620422003'), '3017620422003'); assert.equal(cleanCode(' 3017 6204 22003 '), '3017620422003');
+  assert.equal(cleanCode('036000291452'), '0036000291452', 'code américain à 12 chiffres'); assert.equal(cleanCode('96385074'), '96385074', 'code court');
+  for (const bad of ['3017620422004', '123', '', '30176204220031', 'abcdefgh', '../../x']) assert.equal(cleanCode(bad), null, bad);
+  assert.equal(run('isStoreCode')('2000000000008'), true); assert.equal(run('isStoreCode')('20000011'), false);
+  const off = (p) => J(run('offFood')('3017620422003', { product: p }));
+  const nuts = { 'energy-kcal_100g': 539, energy_100g: 2252, proteins_100g: 6.3, carbohydrates_100g: '57.5', fat_100g: 30.9 };
+  assert.deepEqual(off({ product_name: 'Spread', product_name_fr: 'Pâte à tartiner', brands: 'Marque, Autre', serving_quantity: '15', nutriments: nuts }), { c: '3017620422003', n: 'Pâte à tartiner · Marque', v: [539, 6.3, 57.5, 30.9], q: 15 });
+  assert.equal(off({ product_name: 'Marque noisette', brands: 'Marque', nutriments: nuts }).n, 'Marque noisette', 'marque non répétée');
+  assert.deepEqual(off({ product_name: 'X', nutriments: { energy_100g: 418.4, proteins_100g: 500, fat_100g: '' } }).v, [100, null, null, null], 'kJ convertis, valeur impossible ou vide : inconnue');
+  assert.deepEqual(off({ product_name: 'X' }).v, [null, null, null, null]);
+  for (const j of [null, {}, { status: 0 }, { product: 'x' }]) assert.equal(run('offFood')('3017620422003', j), null);
+  const odd = run('oddFood'); assert.equal(odd([539, 6.3, 57.5, 30.9]), false); assert.equal(odd([2252, 6.3, 57.5, 30.9]), true, 'kJ pris pour des kcal'); assert.equal(odd([100, null, 10, 1]), false); assert.equal(odd([59, 10, 4, 0]), false);
+  const look = async (status, body) => { ctx.fakeFetch = async (url, o) => { assert.match(url, /^https:\/\/world\.openfoodfacts\.org\/api\/v2\/product\/3017620422003\.json\?/); assert.equal(o.credentials, 'omit'); return { ok: status < 300, status, json: async () => body }; }; ctx.AbortSignal = AbortSignal; return run(`(async () => { fetch = fakeFetch; try { return await fetchProduct('3017620422003'); } catch (e) { return e.message; } })()`); };
+  assert.equal(await look(404), null); assert.equal(await look(200, { status: 0 }), null); assert.equal(await look(503), 'HTTP 503'); assert.equal((await look(200, { product: { product_name: 'X', nutriments: nuts } })).v[0], 539);
+  // produits gardés : nettoyage, fusion, suppression, recherche, lien depuis le journal
+  const prod = (u, over) => ({ n: 'Yaourt maison', v: [60, 4, 5, 3], q: 125, u, ...over });
+  const docA = cleanNutri({ log: { a: food(1, { c: '3017620422003' }), b: food(1, { c: '../x' }) }, foods: { 3017620422003: prod(1), bad: prod(1, { v: [] }), del: { x: 1, u: 4 } } });
+  assert.deepEqual(Object.keys(docA.foods).sort(), ['3017620422003', 'del']); assert.equal(docA.log.a.c, '3017620422003'); assert.equal('c' in docA.log.b, false);
+  const docB = cleanNutri({ foods: { 3017620422003: prod(2, { v: [70, 4, 5, 3] }), del: prod(3) } });
+  for (const m of [mergeNutri(docA, docB), mergeNutri(docB, docA)]) { assert.equal(m.foods['3017620422003'].v[0], 70, 'correction la plus récente'); assert.equal(m.foods.del.x, 1); }
+  ctx.docA = docA; run('nutri.doc = docA');
+  assert.equal(run("nutri.food('del')"), null); assert.equal(run("nutri.food('inconnu')"), null);
+  assert.equal(run("searchFoods([...foods, ...nutri.foodList()], 'yaourt')[0].n"), 'Yaourt maison', 'mes produits en premier');
+  assert.deepEqual(J(run('parseBackup(JSON.stringify(buildBackup())).nutrition')), docA, 'produits dans la sauvegarde');
+  s = await nutriCase({ log: {}, foods: { p1: prod(1) } }, { log: { b: food(2) }, foods: { p2: prod(1) } }, { status: [200] });
+  assert.deepEqual(Object.keys(s.puts[0].doc.foods).sort(), ['p1', 'p2']); assert.ok(s.puts[0].doc.log.b);
+  // le lecteur fourni lit un code dessiné ici (barres EAN-13 de 3017620422003)
+  vm.runInContext(fs.readFileSync(path.join(root, 'vendor/zxing/zxing.js'), 'utf8') + ';globalThis.ZX = ZXingWASM;', Object.assign(ctx, { WebAssembly, URL, TextDecoder, TextEncoder, performance, Uint8ClampedArray }));
+  ctx.wasmBytes = fs.readFileSync(path.join(root, 'vendor/zxing/zxing_reader.wasm'));
+  const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'], R = L.map((b) => b.replace(/./g, (x) => 1 - x)), G = R.map((b) => [...b].reverse().join(''));
+  const d = [...'3017620422003'].map(Number), par = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL'][d[0]];
+  const bits = '0'.repeat(12) + '101' + d.slice(1, 7).map((x, i) => (par[i] === 'L' ? L : G)[x]).join('') + '01010' + d.slice(7).map((x) => R[x]).join('') + '101' + '0'.repeat(12);
+  const iw = bits.length * 3, ih = 120, px = new Uint8ClampedArray(iw * ih * 4).fill(255);
+  for (let y = 10; y < ih - 10; y++) for (let x = 0; x < iw; x++) if (bits[Math.floor(x / 3)] === '1') px.fill(0, (y * iw + x) * 4, (y * iw + x) * 4 + 3);
+  ctx.img = { data: px, width: iw, height: ih, colorSpace: 'srgb' };
+  const read = await run(`(async () => { await ZX.prepareZXingModule({ overrides: { wasmBinary: wasmBytes }, fireImmediately: true }); return ZX.readBarcodes(img, { formats: ['EAN13', 'EAN8', 'UPCA'], maxNumberOfSymbols: 1, tryHarder: true }); })()`);
+  assert.equal(read[0] && cleanCode(read[0].text), '3017620422003', 'lecture du code-barres');
+  // ---------- étiquette (valeurs inventées) ----------
+  const label = (t) => J(run('readLabel')(t)), want = [374, 9, 52, 14];
+  const names = ['Énergie', 'Matières grasses', 'dont acides gras saturés', 'Glucides', 'dont sucres', 'Fibres alimentaires', 'Protéines', 'Sel'];
+  const c100 = ['1565 kJ\n374 kcal', '14 g', '3,1 g', '52 g', '21 g', '2,0 g', '9,0 g', '0,80 g'], c30 = ['470 kJ\n112 kcal', '4,2 g', '0,9 g', '15,6 g', '6,3 g', '0,6 g', '2,7 g', '0,24 g'];
+  const first = (t, msg) => { const r = label(t); assert.ok(r.length && (r.length === 1 || r[0].lead >= 0.03), msg + ' : réponse nette'); assert.deepEqual(r[0].v, want, msg); };
+  first('Pour 100 g\n' + names.map((n, i) => n + ' ' + c100[i].replace('\n', ' / ')).join('\n'), 'ligne par ligne');
+  first('Pour 100 g  Par portion de 30 g\n' + names.map((n, i) => n + ' ' + c100[i].replace('\n', ' / ') + ' ' + c30[i].replace('\n', ' / ')).join('\n'), 'deux colonnes, ligne par ligne');
+  first(names.join('\n') + '\nPour 100 g\n' + c100.join('\n') + '\nPar portion de 30 g\n' + c30.join('\n'), 'colonne par colonne');
+  assert.ok(label(names.join('\n') + '\nPar portion de 30 g\n' + c30.join('\n') + '\nPour 100 g\n' + c100.join('\n')).some((r) => String(r.v) === String(want)), 'portion en premier');
+  for (const none of ['', 'Ingrédients : sucre 20 %, farine', 'À conserver à 4 °C, 380 g, 12/05/2030', 'kcal kJ g g g', '9'.repeat(6000), '1 '.repeat(3000)]) assert.deepEqual(label(none), [], none.slice(0, 20));
+  const t0 = Date.now(); label('500 kcal 2092 kJ ' + Array.from({ length: 900 }, (_, i) => (i * 7) % 60 + ' g').join(' ')); assert.ok(Date.now() - t0 < 1500, 'texte très long : pas de blocage (' + (Date.now() - t0) + ' ms)');
   // tous les fichiers de la page sont dans le cache hors ligne, et existent
   const assets = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const ASSETS = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((a) => a.slice(1, -1));
   for (const a of assets) assert.ok(fs.existsSync(path.join(root, a)), a);
