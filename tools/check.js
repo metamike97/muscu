@@ -7,6 +7,7 @@
 //   - courses (runs.js) : type de séance d'après le titre, cycle de travail, prochaine course proposée
 //   - nutrition (nutrition.js) : données reçues, fusion, totaux, recherche, synchro en cas d'écriture concurrente
 //   - scan (scan.js) : numéros valides, fiches Open Food Facts, produits gardés, lecture d'un vrai code-barres par le lecteur fourni
+//   - recettes (recipes.js) : macros par part, parts restantes, récents, données reçues, fusion
 //   - synchro Garmin à la demande (course.js) : réponses de la tâche, échec, silence, coupure réseau
 const fs = require('fs');
 const path = require('path');
@@ -22,7 +23,7 @@ const ctx = vm.createContext({
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   navigator: { userAgent: '' }, document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'scan.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'recipes.js', 'scan.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -284,7 +285,7 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   const J = (x) => JSON.parse(JSON.stringify(x));
   const food = (u, over) => ({ d: '2030-01-14', m: 1, n: 'Riz', q: 150, v: [145, 3, 32, 0.5], u, ...over });
   const cleanNutri = (x) => J(run('cleanNutri')(x)), mergeNutri = (a, b) => J(run('mergeNutri')(a, b));
-  assert.deepEqual(cleanNutri('n\'importe quoi'), { goals: null, log: {}, foods: {} });
+  assert.deepEqual(cleanNutri('n\'importe quoi'), { goals: null, log: {}, foods: {}, favs: {}, plats: {} });
   assert.deepEqual(Object.keys(cleanNutri({ log: { ok: food(1), 'a b': food(1), jour: food(1, { d: 'hier' }), repas: food(1, { m: 9 }), poids: food(1, { q: -5 }), kcal: food(1, { v: [null, 1, 1, 1] }), del: { x: 1, u: 2, n: 'reste' } } }).log), ['ok', 'del']);
   assert.deepEqual(cleanNutri({ log: { a: food(1, { v: [145, null, 320, 0] }) } }).log.a.v, [145, null, null, 0], 'macro absente ou impossible : inconnue, pas 0');
   assert.equal(cleanNutri({ goals: { k: 0, u: 1 } }).goals, null);
@@ -362,6 +363,34 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   ctx.img = { data: px, width: iw, height: ih, colorSpace: 'srgb' };
   const read = await run(`(async () => { await ZX.prepareZXingModule({ overrides: { wasmBinary: wasmBytes }, fireImmediately: true }); return ZX.readBarcodes(img, { formats: ['EAN13', 'EAN8', 'UPCA'], maxNumberOfSymbols: 1, tryHarder: true }); })()`);
   assert.equal(read[0] && cleanCode(read[0].text), '3017620422003', 'lecture du code-barres');
+  // ---------- recettes (données inventées) : 500 g, 1000 kcal, 50 P, 100 G, 40 L ----------
+  const ing = (n, q, v, over) => ({ n, q, v, ...over }), items = [ing('A', 400, [150, 10, 20, 3]), ing('B', 100, [400, 10, 20, 28])];
+  const share = (r, i) => J(run('shareFood')({ n: 'Plat', items, ...r }, i)), eat = (r, i) => J(run('nutriTotal')([share(r, i)]));
+  assert.deepEqual(share({ s: [1, 1, 1, 1] }, 2), { n: 'Plat', q: 125, v: [200, 10, 20, 8] });
+  assert.deepEqual(eat({ s: [1, 1, 1, 1] }, 0), { k: 250, p: 12.5, g: 25, l: 10, miss: false });
+  assert.deepEqual([0, 1].map((i) => eat({ s: [300, 100] }, i).k), [750, 250], 'parts pesées : au prorata');
+  for (const s of [[1, 1, 1], [210, 340, 95.5]]) assert.ok(Math.abs(s.map((_, i) => eat({ s }, i).k).reduce((a, b) => a + b) - 1000) < 0.5, 'les parts font tout le plat');
+  const missing = J(run('shareFood')({ n: 'P', items: [items[0], ing('C', 100, [10, null, 1, 1])], s: [1] }, 0));
+  assert.equal(missing.w, 1); assert.equal(J(run('nutriTotal')([missing])).miss, true, 'valeur manquante signalée jusque dans le total du jour');
+  const ate = (...l) => Object.fromEntries(l.map((i, n) => ['e' + n, { r: 'r1', i, u: 1 }])), left = (s, log, o) => J(run('sharesLeft')({ id: 'r1', s, o }, log));
+  assert.deepEqual(left([1, 1, 1], {}), [0, 1, 2]); assert.deepEqual(left([1, 1, 1], ate(0)), [1, 2]); assert.deepEqual(left([1, 1], ate(0, 1)), [], 'terminée');
+  assert.deepEqual(left([1, 1], { e0: { x: 1, u: 2 }, e1: { r: 'autre', i: 0 } }), [0, 1], 'entrée supprimée ou autre recette : part disponible');
+  assert.deepEqual(left([300, 200, 100], ate(1)), [0, 2]); assert.deepEqual(left([1, 1, 1], ate(0), [1]), [2], 'part retirée sans le journal');
+  assert.equal(left([1, 1, 1], ate(3)).length, 2, '4 parts ramenées à 3 : celle déjà mangée compte'); assert.equal(left([1, 1], ate(0, 0)).length, 0, 'même part notée sur deux appareils');
+  const rec = J(run('recentFoods')({ a: food(1), b: food(5, { q: 80 }), c: food(3, { n: 'Pain' }), d: food(9, { n: 'Plat', r: 'r1', i: 0 }), e: { x: 1, u: 10 }, f: food(4, { n: 'Favori' }) }, ['Favori']));
+  assert.deepEqual(rec.map((f) => [f.n, f.q]), [['Riz', 80], ['Pain', 150]], 'récents : sans doublon, sans part de recette, dernière quantité');
+  ctx.docR = cleanNutri({ log: { a: food(3, { n: 'Yaourt', c: 'p1', q: 90 }), b: food(2, { n: 'Parti', c: 'p2' }) }, foods: { p1: prod(5, { v: [70, 4, 5, 3] }), p2: { x: 1, u: 6 } } }); run('nutri.doc = docR');
+  assert.deepEqual(J(run('recentList()')).map((f) => [f.c, f.q, f.v[0]]), [['p1', 90, 70]], 'récents : valeurs corrigées, produit supprimé absent');
+  const plat = (u, over) => ({ n: 'Plat', items, s: [1, 1], u, ...over });
+  const docP = cleanNutri({ log: { a: food(1, { r: 'r1', i: 1, w: 1 }), b: food(1, { r: 'r1', i: 99 }) }, favs: { Riz: food(1), ['x'.repeat(201)]: food(1) },
+    plats: { r1: plat(1, { o: [0, 'x'] }), repas: plat(1, { s: undefined }), vide: plat(1, { items: [] }), faux: plat(1, { items: [items[0], { n: 'B' }] }), parts: plat(1, { s: [1, 0] }), trop: plat(1, { s: Array(51).fill(1) }) } });
+  assert.deepEqual(Object.keys(docP.plats).sort(), ['r1', 'repas'], 'plat abîmé : ignoré en entier'); assert.deepEqual(docP.plats.r1.o, [0]); assert.equal('s' in docP.plats.repas, false);
+  assert.deepEqual([docP.log.a.r, docP.log.a.i, docP.log.a.w, docP.log.b.r], ['r1', 1, 1, undefined]); assert.deepEqual(Object.keys(docP.favs), ['Riz']);
+  assert.deepEqual(cleanNutri(docP), docP, 'relire ne change rien');
+  for (const m of [mergeNutri(docP, cleanNutri({ plats: { r1: { x: 1, u: 2 } }, favs: { Pain: food(2) } })), mergeNutri(cleanNutri({ plats: { r1: { x: 1, u: 2 } }, favs: { Pain: food(2) } }), docP)]) { assert.equal(m.plats.r1.x, 1); assert.deepEqual(Object.keys(m.favs).sort(), ['Pain', 'Riz']); }
+  ctx.docP = docP; run('nutri.doc = docP'); assert.deepEqual(J(run('parseBackup(JSON.stringify(buildBackup())).nutrition')), docP, 'recettes dans la sauvegarde');
+  assert.deepEqual(J(run('plats.usable()')).map((p) => p.id), ['repas'], 'plus de part : la recette n\'est plus proposée'); assert.deepEqual(J(run("findPlats('plat')")).map((p) => p.id), ['repas'], 'ni dans la recherche');
+  s = await nutriCase({ log: {}, plats: { r1: plat(2) } }, { log: {}, plats: { r2: plat(1) } }, { status: [200] }); assert.deepEqual(Object.keys(s.puts[0].doc.plats).sort(), ['r1', 'r2']);
   // tous les fichiers de la page sont dans le cache hors ligne, et existent
   const assets = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const ASSETS = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((a) => a.slice(1, -1));
   for (const a of assets) assert.ok(fs.existsSync(path.join(root, a)), a);

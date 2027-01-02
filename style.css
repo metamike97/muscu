@@ -437,8 +437,11 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .goals .field + .field { margin-top: 10px; }
 .field input[inputmode] { width: 100%; font-size: 16px; }
 .card > .field + [aria-live] { margin-top: 12px; }
+button.wk { width: 100%; min-height: 44px; font: inherit; color: var(--text); text-align: left; background: none; border: 0; cursor: pointer; }
+.wk-goal { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -2px; background: var(--text); }
 .food-tools { gap: 10px; margin-top: 10px; }
 .scan-box { overflow: hidden; margin: 12px 0; border-radius: 22px; background: #000; aspect-ratio: 4 / 3; }
 .scan-video { display: block; width: 100%; height: 100%; object-fit: cover; }
 .goals input[type=text] { width: 100%; font-size: 16px; }
 .muted a { color: var(--accent); }
+.chips + .food-total, .food-add + [aria-live] { margin-top: 12px; }

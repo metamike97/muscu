@@ -98,11 +98,12 @@ async function importData(file) {
   const names = Object.keys(b.nameOverrides).length;
   const meals = Object.values(b.nutrition.log).filter((e) => !e.x).length;
   const foods = Object.values(b.nutrition.foods).filter((e) => !e.x).length;
-  if (!meals && !foods && !b.nutrition.goals && !b.sessions.length && !b.templates.length && !b.weights.length && !names && !b.customs.length && !Object.keys(b.edits).length) return alert(b.deleted ? 'Tout ce que contient ce fichier a été supprimé depuis : rien à importer.' : 'Aucune séance ni modèle valide dans ce fichier.');
+  const plates = [...Object.values(b.nutrition.plats), ...Object.values(b.nutrition.favs)].filter((e) => !e.x).length;
+  if (!meals && !foods && !plates && !b.nutrition.goals && !b.sessions.length && !b.templates.length && !b.weights.length && !names && !b.customs.length && !Object.keys(b.edits).length) return alert(b.deleted ? 'Tout ce que contient ce fichier a été supprimé depuis : rien à importer.' : 'Aucune séance ni modèle valide dans ce fichier.');
   const s = mergeById(store.data.sessions, b.sessions);
   const t = mergeById(store.data.templates, b.templates);
   const w = mergeById(store.data.bodyweight, b.weights);
-  const msg = 'Importer ' + b.sessions.length + ' séance(s), ' + b.templates.length + ' modèle(s), ' + b.weights.length + ' pesée(s), ' + meals + ' aliment(s) du journal, ' + foods + ' produit(s), ' + b.customs.length + ' exercice(s) perso, ' + names + ' nom(s) d\'exercice corrigé(s) et ' + Object.keys(b.edits).length + ' exercice(s) de la bibliothèque modifié(s) ?\n' +
+  const msg = 'Importer ' + b.sessions.length + ' séance(s), ' + b.templates.length + ' modèle(s), ' + b.weights.length + ' pesée(s), ' + meals + ' aliment(s) du journal, ' + foods + ' produit(s), ' + plates + ' recette(s), repas ou favori(s), ' + b.customs.length + ' exercice(s) perso, ' + names + ' nom(s) d\'exercice corrigé(s) et ' + Object.keys(b.edits).length + ' exercice(s) de la bibliothèque modifié(s) ?\n' +
     '• Nouveaux : ' + (s.added + t.added + w.added) + '\n• Déjà présents (remplacés si plus récents) : ' + (s.updated + t.updated + w.updated) +
     (b.skipped ? '\n• Ignorés (invalides) : ' + b.skipped : '') +
     (b.deleted ? '\n• Ignorés (supprimés depuis) : ' + b.deleted : '') + '\n\nRien n\'est supprimé de ce qui existe déjà.';

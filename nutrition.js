@@ -3,7 +3,9 @@
 // réécrit data.json avec les seuls champs qu'elle connaît, elle effacerait donc le journal.
 //   goals : { k, p, g, l, u } ou null
 //   log   : { id: { d: 'AAAA-MM-JJ', m: repas 0-3, n: nom, q: grammes, v: [kcal, p, g, l] pour 100 g, c: produit (facultatif), u } } ; supprimé = { x: 1, u }
+//           part de recette : r: recette, i: numéro de la part, w: 1 si une valeur manque
 //   foods : { c: { n, v, q: portion proposée, u } } ; mes produits, scannés ou saisis ; c = code-barres ou identifiant court
+//   favs  : { produit ou nom : aliment } ; plats : { id: { n, items: [aliments], s: [taille des parts] (recette), o: [parts retirées], u } } (recipes.js)
 // Le nom et les valeurs sont copiés dans l'entrée : le passé ne bouge pas si la table d'aliments change.
 // shortcut: tout le journal tient dans un fichier et dans le localStorage (≈ 0,6 Mo par an) ; découper par année vers 3 Mo.
 const NUTRI_KEY = 'muscu.nutri';
@@ -13,19 +15,32 @@ const MACROS = [['k', 'Calories', 'kcal'], ['p', 'Protéines', 'g'], ['g', 'Gluc
 
 // ---------- données (fonctions pures ; cleanNutri filtre ce qui vient du dépôt ou d'un fichier) ----------
 function cleanNutri(x) {
-  const out = { goals: null, log: {}, foods: {} };
+  const out = { goals: null, log: {}, foods: {}, favs: {}, plats: {} };
   if (!x || typeof x !== 'object') return out;
   const o = x.goals;
   if (o && Number.isFinite(o.u) && fin(o.k, 1, 20000)) out.goals = { k: o.k, p: fin(o.p, 0, 2000), g: fin(o.g, 0, 2000), l: fin(o.l, 0, 2000), u: o.u };
   const isId = (id) => typeof id === 'string' && /^[\w-]{1,40}$/.test(id) && id !== '__proto__';
-  for (const part of ['log', 'foods']) {
+  const isPart = (i) => Number.isInteger(i) && i >= 0 && i < 50;
+  const cleanFood = (e) => (!e || typeof e.n !== 'string' || !fin(e.q, 0.1, 5000) || !Array.isArray(e.v) || fin(e.v[0], 0, 1000) == null ? null
+    : { n: e.n.slice(0, 200), q: e.q, v: [e.v[0], ...[1, 2, 3].map((i) => fin(e.v[i], 0, 100))] });
+  const code = (e) => isId(e.c) && { c: e.c };
+  for (const part of ['log', 'foods', 'favs', 'plats']) {
     for (const [id, e] of Object.entries(x[part] && typeof x[part] === 'object' ? x[part] : {})) {
-      if (!isId(id) || !e || !Number.isFinite(e.u)) continue;
+      if (!(part === 'favs' ? id.length <= 200 && id !== '__proto__' : isId(id)) || !e || !Number.isFinite(e.u)) continue;
       if (e.x) { out[part][id] = { x: 1, u: e.u }; continue; }
-      if (typeof e.n !== 'string' || !fin(e.q, 0.1, 5000) || !Array.isArray(e.v) || fin(e.v[0], 0, 1000) == null) continue;
-      const food = { n: e.n.slice(0, 200), q: e.q, v: [e.v[0], ...[1, 2, 3].map((i) => fin(e.v[i], 0, 100))], u: e.u };
+      if (part === 'plats') {
+        const items = (Array.isArray(e.items) ? e.items : []).slice(0, 100).map((x) => { const f = cleanFood(x); return f && { ...f, ...code(x) }; });
+        if (typeof e.n !== 'string' || !items.length || items.includes(null)) continue; // un ingrédient perdu fausserait les parts
+        if (e.s !== undefined && (!Array.isArray(e.s) || !e.s.length || e.s.length > 50 || e.s.some((s) => !fin(s, 0.1, 20000)))) continue;
+        const o = Array.isArray(e.o) ? e.o.filter(isPart) : [];
+        out.plats[id] = { n: e.n.slice(0, 200), items, ...(e.s && { s: e.s }), ...(o.length && { o }), u: e.u };
+        continue;
+      }
+      const base = cleanFood(e), food = base && { ...base, u: e.u };
+      if (!food) continue;
       if (part === 'foods') out.foods[id] = food;
-      else if (cleanDay(e.d) && [0, 1, 2, 3].includes(e.m)) out.log[id] = { d: e.d, m: e.m, ...food, ...(isId(e.c) && { c: e.c }) };
+      else if (part === 'favs') out.favs[id] = { ...food, ...code(e) };
+      else if (cleanDay(e.d) && [0, 1, 2, 3].includes(e.m)) out.log[id] = { d: e.d, m: e.m, ...food, ...code(e), ...(isId(e.r) && isPart(e.i) && { r: e.r, i: e.i }), ...(e.w === 1 && { w: 1 }) };
     }
   }
   return out;
@@ -37,12 +52,12 @@ function mergeNutri(a, b) {
     for (const [id, e] of Object.entries(x)) if (!out[id] || e.u >= out[id].u) out[id] = e;
     return out;
   };
-  return { goals: !b.goals || (a.goals && a.goals.u >= b.goals.u) ? a.goals : b.goals, log: merge(a.log, b.log), foods: merge(a.foods, b.foods) };
+  return { goals: !b.goals || (a.goals && a.goals.u >= b.goals.u) ? a.goals : b.goals, log: merge(a.log, b.log), foods: merge(a.foods, b.foods), favs: merge(a.favs, b.favs), plats: merge(a.plats, b.plats) };
 }
 // total d'une liste d'entrées ; miss : une macro au moins est inconnue, le total est donc un minimum
 function nutriTotal(entries) {
   const t = { k: 0, p: 0, g: 0, l: 0, miss: false };
-  for (const e of entries) MACROS.forEach(([key], i) => { if (e.v[i] == null) t.miss = true; else t[key] += e.v[i] * e.q / 100; });
+  for (const e of entries) { if (e.w) t.miss = true; MACROS.forEach(([key], i) => { if (e.v[i] == null) t.miss = true; else t[key] += e.v[i] * e.q / 100; }); }
   return t;
 }
 
@@ -66,7 +81,7 @@ const nutri = {
   food: (c) => { const f = nutri.doc.foods[c]; return f && !f.x ? { c, n: f.n, v: f.v, q: f.q } : null; },
   foodList: () => Object.keys(nutri.doc.foods).map(nutri.food).filter(Boolean).map((f) => ({ ...f, w: foodWords(f.n) })),
   // enregistre un produit (null : le supprime ; le journal garde ses valeurs)
-  putFood(c, f) { this.doc.foods[c] = f ? { n: f.n, v: f.v, q: f.q || 100, u: Date.now() } : { x: 1, u: Date.now() }; this.changed(); },
+  putFood(c, f) { this.doc.foods[c] = f ? { n: f.n, v: f.v, q: f.q || 100, u: Date.now() } : { x: 1, u: Date.now() }; if (!f && this.doc.favs[c]) this.doc.favs[c] = { x: 1, u: Date.now() }; this.changed(); },
   // écrit une entrée (null : la supprime), puis synchronise
   put(id, e) { this.doc.log[id] = e ? { ...e, u: Date.now() } : { x: 1, u: Date.now() }; this.changed(); },
   changed() { this.save(); syncSoon(4000); refreshView(); }, // 4 s : plusieurs aliments d'un même repas partent ensemble
@@ -143,10 +158,14 @@ function renderNutrition(root) {
       return h('div', { class: 'card' },
         h('div', { class: 'row between' }, h('b', {}, name), list.length > 0 && h('span', { class: 'muted' }, kcalText(nutriTotal(list).k))),
         list.map((e) => h('button', { class: 'food-row', onclick: () => openPortion(e, { id: e.id, day, meal: m }) },
-          h('span', { class: 'grow' }, e.n, h('span', { class: 'muted small' }, fmtNum(e.q) + ' g · ' + macroText(e.v, e.q))),
+          h('span', { class: 'grow' }, e.n, h('span', { class: 'muted small' }, (e.r ? '1 part' : fmtNum(e.q) + ' g') + ' · ' + macroText(e.v, e.q))),
           h('span', { class: 'food-k' }, kcalText(e.v[0] * e.q / 100)))),
-        h('button', { class: 'btn sm food-add', 'aria-label': 'Ajouter un aliment : ' + name, onclick: () => openFoodSearch(day, m) }, '+ Ajouter'));
+        h('div', { class: 'row between' },
+          h('button', { class: 'btn sm food-add', 'aria-label': 'Ajouter un aliment : ' + name, onclick: () => openFoodSearch({ day, meal: m }) }, '+ Ajouter'),
+          list.filter((e) => !e.r).length > 1 && h('button', { class: 'btn sm food-add', onclick: () => saveMeal(list, m) }, 'Enregistrer ce repas')));
     }),
+    h('button', { class: 'btn wide', onclick: () => openPlats({ day, meal: mealNow() }) }, 'Recettes et repas enregistrés'),
+    weekCard(day, today, (d, jump) => { nutriDay = d >= today ? null : d; renderNutrition(root); if (jump) scrollTo(0, 0); }),
     sync.on && sync.cfg.lastError && h('p', { class: 'err small', role: 'status' }, 'Dernière sauvegarde en ligne échouée. ' + sync.cfg.lastError + ' Ton journal reste sur cet appareil.'),
     !sync.on && h('p', { class: 'muted small' }, 'La synchronisation est coupée : ton journal reste seulement sur cet appareil.')));
 }
@@ -170,73 +189,88 @@ function totalCard(total, goals) {
     total.miss && h('p', { class: 'muted small' }, 'Une valeur manque pour au moins un aliment (« ? ») : le total réel est un peu plus haut.'));
 }
 
-function openFoodSearch(day, meal) {
+const mealNow = (hour = new Date().getHours()) => (hour < 11 ? 0 : hour < 15 ? 1 : hour < 18 ? 3 : 2);
+function mealPicker(meal) {
+  const el = h('div', { class: 'seg' });
+  const draw = () => setChildren(el, ['Matin', 'Midi', 'Soir', 'Collation'].map((l, i) => h('button', { class: 'seg-b' + (meal === i ? ' on' : ''), 'aria-pressed': String(meal === i), 'aria-label': MEALS[i], onclick: () => { meal = i; draw(); } }, l)));
+  draw();
+  return { el, value: () => meal };
+}
+
+// target : { day, meal } pour le journal, ou { pick(aliment) } pour choisir un ingrédient
+function openFoodSearch(target) {
   const ov = overlay();
   const list = h('div'), info = h('p', { class: 'muted' }, 'Chargement…');
   const q = h('input', { type: 'search', placeholder: 'Riz blanc cuit, poulet, banane…', 'aria-label': 'Chercher un aliment', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, oninput: render });
-  const ctx = { day, meal, onSaved: () => { q.value = ''; render(); ov.el.scrollTop = 0; } };
+  const ctx = { ...target, onSaved: () => { q.value = ''; render(); ov.el.scrollTop = 0; }, onFav: () => render() };
   function render() {
+    const found = ctx.pick ? [] : findPlats(q.value);
+    if (!q.value.trim()) setChildren(list, quickLists(ctx)); // disponible même si la table n'est pas chargée
     if (!foods) return;
     const res = searchFoods([...nutri.foodList(), ...foods], q.value);
     info.textContent = !q.value.trim() ? 'Valeurs pour 100 g. Choisis « cru » ou « cuit » selon le moment où tu pèses.'
-      : !res.length ? 'Aucun aliment trouvé. Essaie un mot plus simple.' : (res.partial ? 'Rien avec tous ces mots. Proches : ' : '') + res.length + ' résultat' + (res.length > 1 ? 's' : '') + (res.length > 60 ? ', les 60 premiers sont affichés' : '');
-    setChildren(list, res.length > 0 && h('div', { class: 'card' }, res.slice(0, 60).map((f) => h('button', { class: 'food-row', onclick: () => openPortion({ n: f.n, v: f.v, q: f.q || 100, c: f.c }, ctx) },
+      : !res.length ? (found.length ? '' : 'Aucun aliment trouvé. Essaie un mot plus simple.') : (res.partial ? 'Rien avec tous ces mots. Proches : ' : '') + res.length + ' résultat' + (res.length > 1 ? 's' : '') + (res.length > 60 ? ', les 60 premiers sont affichés' : '');
+    if (q.value.trim()) setChildren(list, listCard('Recettes et repas', found.map((p) => platRow(p, ctx))), res.length > 0 && h('div', { class: 'card' }, res.slice(0, 60).map((f) => h('button', { class: 'food-row', onclick: () => openPortion({ n: f.n, v: f.v, q: f.q || 100, c: f.c }, ctx) },
       h('span', { class: 'grow' }, f.n, h('span', { class: 'muted small' }, (f.c ? 'Mon produit · ' : '') + macroText(f.v))),
       h('span', { class: 'food-k' }, kcalText(f.v[0]))))));
   }
   ov.el.append(
     h('div', { class: 'libhead' },
-      h('div', { class: 'row between' }, h('b', { class: 'grow' }, 'Ajouter · ' + MEALS[meal]), h('button', { class: 'btn', onclick: () => ov.close() }, 'Terminé')),
+      h('div', { class: 'row between' }, h('b', { class: 'grow' }, ctx.pick ? 'Ajouter un aliment' : 'Ajouter · ' + MEALS[ctx.meal]), h('button', { class: 'btn', onclick: () => ov.close() }, 'Terminé')),
       q,
       h('div', { class: 'row food-tools' },
         h('button', { class: 'btn primary grow', onclick: () => scanFood(ctx) }, 'Scanner'),
-        h('button', { class: 'btn grow', onclick: () => openFoodForm({ n: q.value.trim() }, (f) => openPortion(f, ctx)) }, 'Saisir')),
+        h('button', { class: 'btn grow', onclick: () => openFoodForm({ n: q.value.trim() }, (f) => openPortion(f, ctx)) }, 'Saisir'),
+        !ctx.pick && h('button', { class: 'btn grow', onclick: () => openPlats(ctx) }, 'Recettes')),
       info),
     h('div', { class: 'pad' }, list, h('p', { class: 'muted small' }, 'Source : table Ciqual 2025, Anses.')));
+  render();
   loadFoods().then(render, () => { info.textContent = 'La liste d\'aliments n\'a pas pu être chargée. Vérifie ta connexion, puis rouvre cette page.'; });
 }
 
-// quantité et repas d'un aliment ; ctx.id : entrée déjà au journal (modifier ou supprimer) ; food.off : fiche venue d'Open Food Facts
+// quantité et repas d'un aliment ; ctx.id : entrée déjà au journal (modifier ou supprimer) ; ctx.pick(aliment) : ingrédient d'un plat, ctx.remove : l'enlever ;
+// food.r : part de recette, sa quantité ne se change pas ; food.off : fiche venue d'Open Food Facts
 function openPortion(food, ctx) {
-  const ov = overlay();
-  let meal = ctx.meal;
+  const ov = overlay(), meal = mealPicker(ctx.meal);
   const grams = h('input', { type: 'text', inputMode: 'decimal', value: fmtNum(food.q), autocomplete: 'off', oninput: preview, onfocus: (e) => e.target.select() });
-  const out = h('div', { 'aria-live': 'polite' }), seg = h('div', { class: 'seg' });
-  const quantity = () => fin(parseNum(grams.value), 0.1, 5000);
+  const out = h('div', { 'aria-live': 'polite' });
+  const quantity = () => food.r ? food.q : fin(parseNum(grams.value), 0.1, 5000);
   function preview() {
     const q = quantity();
     setChildren(out, h('div', { class: 'food-total' }, q ? kcalText(food.v[0] * q / 100) : '—'), h('div', { class: 'muted' }, q ? macroText(food.v, q) : 'Entre une quantité entre 0,1 et 5 000 g'));
   }
-  function meals() {
-    setChildren(seg, ['Matin', 'Midi', 'Soir', 'Collation'].map((l, i) => h('button', { class: 'seg-b' + (meal === i ? ' on' : ''), 'aria-pressed': String(meal === i), 'aria-label': MEALS[i], onclick: () => { meal = i; meals(); } }, l)));
-  }
+  const star = h('button', { class: 'btn sm', onclick: () => { if (food.off) nutri.putFood(food.c, food); favs.toggle(food); drawStar(); if (ctx.onFav) ctx.onFav(); } });
+  function drawStar() { star.textContent = favs.has(food) ? '★ Favori' : '☆ Favori'; star.setAttribute('aria-pressed', String(favs.has(food))); }
   const fix = () => openFoodForm(food, (f) => {
     ov.close();
     if (!f && ctx.onSaved) ctx.onSaved();
-    if (f) openPortion({ ...food, ...f, off: false, q: quantity() || food.q }, { ...ctx, meal });
+    if (f) openPortion({ ...food, ...f, off: false, q: quantity() || food.q }, { ...ctx, meal: meal.value() });
   });
   const save = () => {
     const q = quantity();
     if (!q) return toast('Quantité invalide');
     if (food.off) nutri.putFood(food.c, food); // gardé : le prochain scan marche sans réseau
-    nutri.put(ctx.id || newId(), { d: ctx.day, m: meal, n: food.n, q, v: food.v, ...(food.c && { c: food.c }) });
-    toast(ctx.id ? 'Modifié' : 'Ajouté');
+    const item = { n: food.n, q, v: food.v, ...(food.c && { c: food.c }) };
+    if (ctx.pick) ctx.pick(item);
+    else nutri.put(ctx.id || newId(), { d: ctx.day, m: meal.value(), ...item, ...(food.r && { r: food.r, i: food.i }), ...(food.w && { w: 1 }) });
+    toast(ctx.id || ctx.edit ? 'Modifié' : 'Ajouté');
     ov.close();
     if (ctx.onSaved) ctx.onSaved();
   };
   grams.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
-  preview(); meals();
+  preview(); drawStar();
   ov.el.append(h('div', { class: 'pad' },
     h('div', { class: 'row between' }, h('h1', { class: 'grow food-h' }, food.n), h('button', { class: 'btn', onclick: () => ov.close() }, 'Annuler')),
-    h('div', { class: 'card' }, h('label', { class: 'field' }, h('span', { class: 'muted' }, 'Quantité (g, ou ml pour une boisson)'), grams), out),
+    h('div', { class: 'card' }, food.r ? h('p', { class: 'muted' }, '1 part de recette') : h('label', { class: 'field' }, h('span', { class: 'muted' }, 'Quantité (g, ou ml pour une boisson)'), grams), out, !food.r && h('div', { class: 'food-add' }, star)),
     food.c && h('div', { class: 'card' },
       h('div', {}, 'Pour 100 g : ' + kcalText(food.v[0]), h('div', { class: 'muted small' }, macroText(food.v))),
       oddFood(food.v) && h('p', { class: 'err small' }, 'Ces valeurs semblent incohérentes : compare-les avec l\'étiquette.'),
       food.off && h('p', { class: 'muted small' }, 'Fiche remplie par des volontaires sur ', h('a', { href: 'https://fr.openfoodfacts.org/produit/' + food.c, target: '_blank', rel: 'noopener noreferrer' }, 'Open Food Facts'), ' (licence ODbL). Compare avec l\'étiquette la première fois.'),
       h('button', { class: 'btn sm', onclick: fix }, 'Corriger les valeurs')),
-    seg,
-    h('button', { class: 'btn primary wide', onclick: save }, ctx.id ? 'Enregistrer' : 'Ajouter au journal'),
-    ctx.id && h('button', { class: 'btn danger wide', onclick: () => { if (confirm('Supprimer cet aliment du journal ?')) { nutri.put(ctx.id, null); ov.close(); } } }, 'Supprimer')));
+    !ctx.pick && meal.el,
+    h('button', { class: 'btn primary wide', onclick: save }, ctx.id || ctx.edit ? 'Enregistrer' : ctx.pick ? 'Ajouter' : 'Ajouter au journal'),
+    ctx.remove && h('button', { class: 'btn danger wide', onclick: () => { ctx.remove(); ov.close(); } }, 'Retirer'),
+    ctx.id && h('button', { class: 'btn danger wide', onclick: () => { if (confirm(food.r ? 'Supprimer cette part du journal ?' + (plats.get(food.r) ? ' Elle redevient disponible dans la recette.' : '') : 'Supprimer cet aliment du journal ?')) { nutri.put(ctx.id, null); ov.close(); } } }, 'Supprimer')));
 }
 
 // saisie ou correction d'un produit, valeurs pour 100 g ; done(produit), ou done(null) s'il a été supprimé
