@@ -1,4 +1,4 @@
-// Calendrier : séances de muscu et courses par jour, puis historique. Contient aussi l'aide à l'organisation
+// Calendrier (dans Progrès) : séances de muscu et courses par jour, puis historique. Contient aussi l'aide à l'organisation
 // des onglets Aujourd'hui et Muscu (suggestion, récupération par groupe, séries par semaine).
 // Un trait sous les pastilles = une course ; fond gris = jour travaillé (cycle réglé dans Réglages).
 //
@@ -134,10 +134,7 @@ function renderCalendar(root) {
         h('div', { class: 'muted small' }, s.exercises.length + ' exercice' + (s.exercises.length > 1 ? 's' : '') + ' · ' + Math.round(volume(s)) + ' kg de volume'))));
   }
 
-  root.replaceChildren(h('div', { class: 'pad' },
-    h('h1', {}, 'Calendrier'),
-    nav, grid, legend, detail,
-    historyList()));
+  setChildren(root, nav, grid, legend, detail, historyList());
 }
 
 // ---------- prochaine séance suggérée ----------

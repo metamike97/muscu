@@ -21,6 +21,11 @@ ou déplace d'abord l'app sur son propre domaine (Settings → Pages → Custom 
     mkdir -p data && curl -L -o data/exercises.json https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/dist/exercises.json
     python3 tools/build_slim.py
 
+## Régénérer la liste d'aliments
+
+Table Ciqual 2025 de l'Anses, licence CC BY 4.0 : les deux fichiers à télécharger sont indiqués en tête de `tools/build_aliments.py`.
+Le journal alimentaire, lui, n'est jamais dans ce dépôt : il reste sur l'appareil et dans le dépôt privé de synchro (`nutrition.json`).
+
 ## Avant chaque déploiement
 
     node tools/check.js              # vérifie la logique sans interface (données reçues, déplacements dans les groupes)

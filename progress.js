@@ -26,7 +26,7 @@ function exHistory(exId) {
 
 // ---------- liste ----------
 
-let progressSport = 'muscu'; // 'muscu' | 'poids'
+let progressSport = 'muscu'; // 'muscu' | 'poids' | 'calendrier'
 let progressView = 'exos'; // dans Muscu : 'exos' | 'records'
 
 // Les trois mouvements de base, avec leurs variantes qui comptent pour le même record
@@ -65,10 +65,11 @@ function renderProgressTab(root) {
   const muscu = progressSport === 'muscu';
   root.replaceChildren(h('div', { class: 'pad' }, [
     h('h1', {}, 'Progrès'),
-    seg([['muscu', 'Muscu'], ['poids', 'Poids']], progressSport, (k) => { progressSport = k; }),
+    seg([['muscu', 'Muscu'], ['poids', 'Poids'], ['calendrier', 'Calendrier']], progressSport, (k) => { progressSport = k; }),
     muscu && [h('h2', {}, '🏆 Records principaux'), big3Card(), seg([['exos', 'Exercices'], ['records', 'Records']], progressView, (k) => { progressView = k; })],
     content]));
-  if (!muscu) renderWeight(content);
+  if (progressSport === 'calendrier') renderCalendar(content);
+  else if (!muscu) renderWeight(content);
   else if (progressView === 'records') renderRecordsList(content);
   else renderProgressList(content);
 }

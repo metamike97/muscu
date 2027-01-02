@@ -7,7 +7,7 @@ function refreshView() {
   if (currentTab === 'aujourdhui') renderToday(view);
   else if (currentTab === 'muscu') renderMuscu(view);
   else if (currentTab === 'course') renderCourse(view);
-  else if (currentTab === 'calendrier') renderCalendar(view);
+  else if (currentTab === 'nutrition') renderNutrition(view);
   else if (currentTab === 'progres') renderProgressTab(view);
   else renderSettings(view);
 }

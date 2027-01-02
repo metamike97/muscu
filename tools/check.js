@@ -5,6 +5,7 @@
 //   - carryForward : report de la charge et des reps d'une série validée sur les suivantes
 //   - mergeDocs : fusion de la synchro (suppressions, versions les plus récentes, champs absents d'un ancien fichier)
 //   - courses (runs.js) : type de séance d'après le titre, cycle de travail, prochaine course proposée
+//   - nutrition (nutrition.js) : données reçues, fusion, totaux, recherche, synchro en cas d'écriture concurrente
 //   - synchro Garmin à la demande (course.js) : réponses de la tâche, échec, silence, coupure réseau
 const fs = require('fs');
 const path = require('path');
@@ -18,9 +19,9 @@ const noop = () => {};
 const ctx = vm.createContext({
   console, TextEncoder, TextDecoder, btoa, atob, fetch: () => new Promise(noop),
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
-  document: { addEventListener: noop }, window: { addEventListener: noop },
+  navigator: { userAgent: '' }, document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -278,5 +279,52 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   assert.deepEqual(await skipCase(401), { put: { day: '2030-01-14' }, skip: null, busy: false }, 'échec : rien ne change');
   assert.equal((await skipCase(201)).skip, '2030-01-14');
   run('runs.skip = null'); await run('fetchRuns()'); assert.equal(run('runs.skip'), '2030-01-14', 'relue depuis le dépôt');
+  // ---------- nutrition ----------
+  const J = (x) => JSON.parse(JSON.stringify(x));
+  const food = (u, over) => ({ d: '2030-01-14', m: 1, n: 'Riz', q: 150, v: [145, 3, 32, 0.5], u, ...over });
+  const cleanNutri = (x) => J(run('cleanNutri')(x)), mergeNutri = (a, b) => J(run('mergeNutri')(a, b));
+  assert.deepEqual(cleanNutri('n\'importe quoi'), { goals: null, log: {} });
+  assert.deepEqual(Object.keys(cleanNutri({ log: { ok: food(1), 'a b': food(1), jour: food(1, { d: 'hier' }), repas: food(1, { m: 9 }), poids: food(1, { q: -5 }), kcal: food(1, { v: [null, 1, 1, 1] }), del: { x: 1, u: 2, n: 'reste' } } }).log), ['ok', 'del']);
+  assert.deepEqual(cleanNutri({ log: { a: food(1, { v: [145, null, 320, 0] }) } }).log.a.v, [145, null, null, 0], 'macro absente ou impossible : inconnue, pas 0');
+  assert.equal(cleanNutri({ goals: { k: 0, u: 1 } }).goals, null);
+  const m1 = { goals: { k: 2000, u: 5 }, log: { a: food(1), b: { x: 1, u: 9 } } }, m2 = { goals: { k: 2100, u: 6 }, log: { b: food(3), c: food(4) } };
+  for (const m of [mergeNutri(m1, m2), mergeNutri(m2, m1)]) {
+    assert.deepEqual(Object.keys(m.log).sort(), ['a', 'b', 'c']); assert.equal(m.log.b.x, 1, 'supprimé : ne revient pas'); assert.equal(m.goals.k, 2100);
+  }
+  assert.deepEqual(J(run('nutriTotal')([food(1), food(1, { q: 100, v: [100, null, 10, 1] })])), { k: 317.5, p: 4.5, g: 58, l: 1.75, miss: true });
+  // recherche dans la vraie liste
+  const list = JSON.parse(fs.readFileSync(path.join(root, 'data/aliments.json'), 'utf8'));
+  assert.ok(list.length > 3000 && list.every((f) => f.length === 5 && typeof f[0] === 'string' && f[1] >= 0 && f[1] <= 1000 && f.slice(2).every((v) => v === null || (v >= 0 && v <= 100))));
+  ctx.rawFoods = list; run('foods = rawFoods.map((f) => ({ n: f[0], v: f.slice(1), w: foodWords(f[0]) }))');
+  const find = (q) => J(run('searchFoods')(run('foods'), q)).map((f) => f.n);
+  for (const q of ['œufs', 'riz blanc cuit', 'poulet', 'bananes', 'flocons d’avoine', 'pates cuites', 'saumon', 'lentilles']) assert.ok(find(q).length, q);
+  assert.deepEqual(find('œuf').sort(), find('oeufs').sort()); assert.match(find('lait')[0], /^Lait\b/); assert.match(find('pâtes')[0], /^Pâtes/); assert.ok(!find('riz').some((n) => /^chorizo/i.test(n))); assert.match(find('riz')[0], /^Riz/); assert.deepEqual(find(' '), []); assert.deepEqual(find('zzzz'), []); assert.match(find('poulet filet cuit')[0], /^Poulet, filet/);
+  if (process.env.VOIR) for (const q of process.env.VOIR.split(',')) console.log(q, '->', find(q).slice(0, 4));
+  // synchro : fichier absent, rien à écrire, écriture concurrente refusionnée, échec signalé
+  const nutriCase = async (local, remote, { status = [201], during } = {}) => {
+    const puts = []; let n = 0; ctx.localDoc0 = local;
+    ctx.fakeFetch = async (url, o = {}) => {
+      assert.ok(url.endsWith('/contents/nutrition.json'), url);
+      if (o.method === 'PUT') { const st = status[Math.min(puts.length, status.length - 1)]; puts.push({ sha: JSON.parse(o.body).sha, doc: JSON.parse(Buffer.from(JSON.parse(o.body).content, 'base64')) });
+        if (st === 409 && during) remote = during; return { ok: st < 300, status: st, json: async () => ({ message: '' }) }; }
+      n++; return remote ? { ok: true, status: 200, json: async () => ({ sha: 's' + n, content: Buffer.from(JSON.stringify(remote)).toString('base64') }) } : { ok: false, status: 404, json: async () => ({}) };
+    };
+    const err = await run(`(async () => { fetch = fakeFetch; toast = refreshView = () => {}; sync.cfg = { repo: 'x/y', token: 't' }; nutri.doc = cleanNutri(localDoc0); try { await syncNutri(); } catch (e) { return e.status; } })()`);
+    return { puts, err, log: Object.keys(run('nutri.doc.log')).sort() };
+  };
+  let s = await nutriCase({ log: { a: food(1) } }, null);
+  assert.equal(s.puts.length, 1); assert.equal(s.puts[0].sha, undefined, 'premier envoi : fichier créé');
+  s = await nutriCase({ log: {} }, null); assert.equal(s.puts.length, 0, 'journal vide : pas de commit');
+  s = await nutriCase({ log: { a: food(1) } }, { log: { a: food(1) } }); assert.equal(s.puts.length, 0, 'identique : pas de commit');
+  s = await nutriCase({ log: { a: food(1) } }, { log: {} }, { status: [409, 200], during: { log: { b: food(2) } } });
+  assert.deepEqual(Object.keys(s.puts[1].doc.log).sort(), ['a', 'b'], 'écriture concurrente : rien n\'est perdu'); assert.deepEqual(s.log, ['a', 'b']);
+  s = await nutriCase({ log: { a: food(1) } }, null, { status: [403] }); assert.equal(s.err, 403, 'échec remonté à runSync'); assert.deepEqual(s.log, ['a']);
+  // export puis import
+  const back = run(`store.load(); nutri.doc = cleanNutri({ goals: { k: 2000, u: 1 }, log: { a: ${JSON.stringify(food(1))} } }); parseBackup(JSON.stringify(buildBackup())).nutrition`);
+  assert.deepEqual(J(back), J(run('nutri.doc')), 'aller-retour de la sauvegarde');
+  // tous les fichiers de la page sont dans le cache hors ligne, et existent
+  const assets = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const ASSETS = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((a) => a.slice(1, -1));
+  for (const a of assets) assert.ok(fs.existsSync(path.join(root, a)), a);
+  for (const [, a] of fs.readFileSync(path.join(root, 'index.html'), 'utf8').matchAll(/<script src="([^"]+)"/g)) assert.ok(assets.includes(a), a);
   console.log('OK : toutes les vérifications passent');
 })().catch((e) => { console.error(e); process.exit(1); });

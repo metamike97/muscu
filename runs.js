@@ -62,8 +62,13 @@ async function readRepoJson(name) {
   if (r.status === 404) return null;
   if (!r.ok) throw await apiFail(r);
   const j = await r.json();
-  // shortcut: l'API renvoie le contenu jusqu'à 1 Mo (12 mois de courses ≈ 80 Ko) ; au-delà, passer par le blob comme readRemote
-  return { sha: j.sha, doc: () => JSON.parse(b64dec(j.content)) };
+  let b64 = j.content;
+  if (!b64) { // fichier > 1 Mo : contenu lu par le blob, comme dans readRemote
+    const b = await ghApi('/repos/' + sync.cfg.repo + '/git/blobs/' + j.sha);
+    if (!b.ok) throw await apiFail(b);
+    b64 = (await b.json()).content;
+  }
+  return { sha: j.sha, doc: () => JSON.parse(b64dec(b64)) };
 }
 
 // écrit un petit fichier JSON dans le dépôt de synchro ; modifié entre-temps ailleurs (409) : relu puis réessayé

@@ -422,3 +422,18 @@ input.num.sugg::placeholder { color: var(--accent); opacity: 0.75; font-style: i
 .recap-day + .run-note { margin-top: 4px; }
 .rules li { display: block; background: none; box-shadow: none; border-radius: 0; padding: 10px 0 0; margin: 0; font-size: 0.9rem; }
 .races { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 8px 0; }
+
+/* Nutrition */
+.libhead > .row + input { margin-top: 10px; }
+.food-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 9px 0; font: inherit; color: var(--text); text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.food-row:active { opacity: 0.5; }
+.food-row .small { display: block; }
+.food-k { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+.food-add { margin-top: 10px; }
+.food-total { font-family: var(--round); font-size: 1.7rem; font-weight: 700; line-height: 1.2; }
+.row + .wk.macro { margin-top: 8px; }
+.food-h { font-size: 1.35rem; }
+.wk.macro { grid-template-columns: 78px 1fr 104px; }
+.goals .field + .field { margin-top: 10px; }
+.field input[inputmode] { width: 100%; font-size: 16px; }
+.card > .field + [aria-live] { margin-top: 12px; }

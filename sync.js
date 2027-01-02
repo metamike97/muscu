@@ -77,10 +77,10 @@ async function readRemote() {
   return { doc: normDoc(doc), sha: j.sha };
 }
 
-async function writeRemote(doc, sha) {
-  const body = { message: 'Synchro ' + new Date().toISOString(), content: b64enc(JSON.stringify(doc)) };
+async function writeRemote(doc, sha, file = SYNC_FILE, label = 'Synchro') {
+  const body = { message: label + ' ' + new Date().toISOString(), content: b64enc(JSON.stringify(doc)) };
   if (sha) body.sha = sha;
-  const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/' + SYNC_FILE, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/' + file, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   if (!r.ok) {
     const e = await apiFail(r);
     // sha périmé : 409, parfois 422 avec un message qui parle de sha
@@ -210,6 +210,7 @@ async function runSync({ manual = false } = {}) {
     sync.cfg.lastSync = Date.now();
     sync.cfg.lastError = null;
     ok = true;
+    try { await syncNutri(); } catch (e) { sync.cfg.lastError = 'Nutrition : ' + friendlyError(e); ok = false; if (manual) toast(sync.cfg.lastError); } // journal (nutrition.js) : un échec est signalé, il n'est pas encore sauvegardé
     try { await fetchRuns(); } catch (e) {} // courses Garmin (runs.js) : une erreur ici ne bloque pas la synchro
   } catch (e) {
     sync.cfg.lastError = friendlyError(e);
