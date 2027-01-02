@@ -39,4 +39,7 @@ lib.ready.then(() => {
   const a = store.data.activeId && sessionById(store.data.activeId);
   if (a) openSession(a.id);
   syncSoon(500); // synchronisation au démarrage (si activée)
-});
+}, () => setChildren(document.getElementById('view'), h('div', { class: 'pad' },
+  h('h1', {}, 'Chargement impossible'),
+  h('p', { class: 'muted' }, 'La liste d\'exercices n\'a pas pu être lue. Vérifie ta connexion. Tes données ne sont pas touchées.'),
+  h('button', { class: 'btn primary wide', onclick: () => location.reload() }, 'Réessayer'))));

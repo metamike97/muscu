@@ -40,7 +40,7 @@ const plats = {
   list: () => Object.keys(nutri.doc.plats).map(plats.get).filter(Boolean).sort((a, b) => b.u - a.u),
   left: (p) => sharesLeft(p, nutri.doc.log),
   // null : supprime ; les entrées du journal gardent leurs valeurs
-  put(id, p) { nutri.doc.plats[id] = p ? { n: p.n, items: p.items, ...(p.s && { s: p.s }), ...(p.o && p.o.length && { o: p.o }), u: Date.now() } : { x: 1, u: Date.now() }; nutri.changed(); },
+  put(id, p) { nutri.doc.plats[id] = p ? { n: p.n, items: p.items, ...(p.s && { s: p.s }), ...(p.o && p.o.length && { o: p.o }), u: Date.now() } : { x: 1, u: Date.now() }; return nutri.changed(); },
   // ce qu'on peut ajouter à un repas : repas enregistrés, et recettes qui ont encore une part
   usable: () => plats.list().filter((p) => !p.s || plats.left(p).length),
 };
@@ -105,8 +105,7 @@ function openPlat(id, ctx) {
   const saved = () => { if (ctx.onSaved) ctx.onSaved(); };
   const log = (entries) => {
     for (const e of entries) nutri.doc.log[newId()] = { d: ctx.day, m: meal.value(), ...e, u: Date.now() };
-    nutri.changed();
-    toast(entries.length > 1 ? entries.length + ' aliments ajoutés' : 'Ajouté');
+    if (nutri.changed()) toast(entries.length > 1 ? entries.length + ' aliments ajoutés' : 'Ajouté');
     ov.close(); saved();
   };
   const edit = (p) => openPlatForm(p, () => { draw(); saved(); }, id);
@@ -197,8 +196,7 @@ function openPlatForm(plat, done, id = newId()) {
     if (recipe && !s) return toast(parts() ? 'Entre le poids de chaque part' : 'Nombre de parts invalide');
     const p = { n: name.value.trim(), items, ...(s && { s, o: plat.o }) };
     if (s && s.some((_, i) => !fin(shareFood(p, i).q, 0.1, 5000))) return toast('Une part doit peser entre 0,1 g et 5 kg : vérifie les quantités');
-    plats.put(id, p);
-    toast('Enregistré');
+    if (plats.put(id, p)) toast('Enregistré');
     ov.close();
     done(id);
   };
@@ -218,8 +216,7 @@ function saveMeal(entries, meal) {
   const items = entries.filter((e) => !e.r).map((e) => ({ n: e.n, q: e.q, v: e.v, ...(e.c && { c: e.c }) }));
   const name = (prompt('Nom du repas :' + (items.length < entries.length ? ' (sans les parts de recette)' : ''), MEALS[meal]) || '').trim().slice(0, 200);
   if (!name) return;
-  plats.put(newId(), { n: name, items });
-  toast('Repas enregistré');
+  if (plats.put(newId(), { n: name, items })) toast('Repas enregistré');
 }
 
 // ---------- 7 derniers jours ----------

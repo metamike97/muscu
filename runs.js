@@ -56,32 +56,6 @@ function cleanSuggestion(x) {
     explain: str(x.explain, 1200), analysis: cleanAnalysis(x.analysis) };
 }
 
-// lit un fichier JSON du dépôt de synchro -> { doc, sha }, null si absent
-async function readRepoJson(name) {
-  const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/' + name);
-  if (r.status === 404) return null;
-  if (!r.ok) throw await apiFail(r);
-  const j = await r.json();
-  let b64 = j.content;
-  if (!b64) { // fichier > 1 Mo : contenu lu par le blob, comme dans readRemote
-    const b = await ghApi('/repos/' + sync.cfg.repo + '/git/blobs/' + j.sha);
-    if (!b.ok) throw await apiFail(b);
-    b64 = (await b.json()).content;
-  }
-  return { sha: j.sha, doc: () => JSON.parse(b64dec(b64)) };
-}
-
-// écrit un petit fichier JSON dans le dépôt de synchro ; modifié entre-temps ailleurs (409) : relu puis réessayé
-async function writeRepoJson(name, doc, message) {
-  for (let attempt = 0; ; attempt++) {
-    const old = await readRepoJson(name);
-    const r = await ghApi('/repos/' + sync.cfg.repo + '/contents/' + name, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, content: b64enc(JSON.stringify(doc)), ...(old && { sha: old.sha }) }) });
-    if (r.ok) return;
-    if (r.status !== 409 || attempt >= 3) throw await apiFail(r);
-  }
-}
-
 // Passer la séance rapide prévue le jour day (null : annuler). Écrit dans le dépôt : le widget et la tâche de 7 h le lisent aussi.
 const SKIP_FILE = 'seance-passee.json';
 let skipBusy = false;
@@ -299,7 +273,7 @@ function viewRun(r) {
 function recapItems(today) {
   return [
     ...finishedSessions().map((s) => ({ n: dayNum(dayKeyOf(s.start)), t: s.start, sport: 'Muscu', name: s.name, detail: s.exercises.length + ' exercice' + (s.exercises.length > 1 ? 's' : '') + ' · ' + fmtClock((s.end - s.start) / 1000), open: () => viewSession(s.id) })),
-    ...runs.list.map((r) => ({ n: runDay(r), t: r.start, sport: 'Course', name: runLabel(r) || RUN_TYPE_LABEL[runType(r)], detail: (runLabel(r) ? RUN_TYPE_LABEL[runType(r)] + ' · ' : '') + runSummary(r), note: r.note, open: () => viewRun(r) })),
+    ...runs.list.map((r) => ({ n: runDay(r), t: Date.parse(r.start), sport: 'Course', name: runLabel(r) || RUN_TYPE_LABEL[runType(r)], detail: (runLabel(r) ? RUN_TYPE_LABEL[runType(r)] + ' · ' : '') + runSummary(r), note: r.note, open: () => viewRun(r) })),
   ].filter((x) => x.n > today - 7 && x.n <= today);
 }
 

@@ -25,12 +25,10 @@ function setChildren(el, ...kids) {
 // minuscules + sans accents, pour que "epaules" trouve "Épaules"
 const norm = (s) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
-// "57,5" -> 57.5 ; "" -> null
+// "57,5" -> 57.5 ; "2 500" -> 2500 ; "" ou texte qui n'est pas entièrement un nombre -> null
 function parseNum(str) {
-  const s = String(str).trim().replace(',', '.');
-  if (s === '') return null;
-  const n = parseFloat(s);
-  return isNaN(n) ? null : n;
+  const s = String(str).replace(/\s/g, '').replace(',', '.');
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? parseFloat(s) : null;
 }
 const fmtNum = (v) => (v == null ? '' : String(v).replace('.', ','));
 const fmtDate = (ts) =>

@@ -53,7 +53,7 @@ function groupResultText(g) {
 function cleanGroups(groups) {
   const out = {};
   if (!groups || typeof groups !== 'object' || Array.isArray(groups)) return out;
-  const int = (v, lo, hi, def) => (Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : def);
+  const int = (v, lo, hi, def) => (Number.isFinite(v) ? Math.round(Math.min(hi, Math.max(lo, v))) : def); // hors limites : ramené à la limite
   for (const [gid, g] of Object.entries(groups)) {
     if (!g || typeof gid !== 'string' || gid.length > 80 || !['superset', 'circuit'].includes(g.kind)) continue;
     const mode = g.kind === 'superset' ? 'classique' : CIRCUIT_MODES.some((m) => m[0] === g.mode) ? g.mode : 'classique';
@@ -154,7 +154,7 @@ function editGroup(s, ex, onDone, tpl) {
 
   const seg = (opts, value, onPick) => h('div', { class: 'seg' }, opts.map(([v, l]) => h('button', { type: 'button', class: 'seg-b' + (value === v ? ' on' : ''), disabled: locked, onclick: () => onPick(v) }, l)));
   const num = (label, key, unit) => h('label', { class: 'field' }, h('span', { class: 'muted' }, label + (unit ? ' (' + unit + ')' : '')),
-    h('input', { type: 'text', inputMode: 'numeric', value: st[key], disabled: locked, oninput: (e) => { const v = parseInt(e.target.value); if (v > 0) st[key] = v; } }));
+    h('input', { type: 'text', inputMode: 'numeric', value: st[key], disabled: locked, oninput: (e) => { const v = parseInt(e.target.value); if (v >= (/rest/i.test(key) ? 0 : 1)) st[key] = v; } })); // repos de 0 s permis
 
   function render() {
     const others = s.exercises;
@@ -216,8 +216,8 @@ function editGroup(s, ex, onDone, tpl) {
     rest.splice(pos, 0, ...sel);
     s.exercises = rest;
 
-    const g = { kind: st.kind, mode: st.kind === 'superset' ? 'classique' : st.mode, rounds: st.rounds, rest: st.rest, work: st.work, minutes: st.minutes };
-    if (g.mode === 'hiit') g.rest = st.hiitRest;
+    const mode = st.kind === 'superset' ? 'classique' : st.mode;
+    const { g } = cleanGroups({ g: { kind: st.kind, mode, rounds: st.rounds, rest: mode === 'hiit' ? st.hiitRest : st.rest, work: st.work, minutes: st.minutes } });
     s.groups = s.groups || {};
     s.groups[gid] = g;
     // une série par tour (on ne retire jamais une série validée)

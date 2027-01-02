@@ -4,7 +4,7 @@
 //   'double'   : même charge jusqu'à faire le haut de la fourchette à toutes les séries, puis + palier (retour au bas)
 //   'lineaire' : + palier dès que toutes les séries atteignent les reps visées
 //   'aucune'   : pas de conseil (la charge du modèle reste fixe, comme avant)
-// Stagnation : STALL_MAX séances de suite à la même charge sans réussir -> décharge de 10 %.
+// Stagnation : STALL_MAX séances de suite à la même charge sans réussir ni battre son total de reps -> décharge d'environ 10 %.
 // Poids du corps (0 kg) : on progresse en reps.
 // La règle l'emporte sur la charge du modèle, qui ne sert que de point de départ sans historique.
 // Le palier (champ `inc`, en kg) vaut par défaut celui du matériel (voir loadStep).
@@ -36,8 +36,8 @@ function workHistory(exId) {
     });
 }
 
-const roundTo = (v, step) => (step > 0 ? Math.round(v / step) * step : v);
-const kgText = (v) => fmtNum(Math.round(v * 100) / 100) + ' kg';
+const round2kg = (v) => Math.round(v * 100) / 100;
+const kgText = (v) => fmtNum(round2kg(v)) + ' kg';
 
 // rule : { prog, inc } (champs du modèle, éventuellement absents) ; targetReps : texte des reps visées ; startKg : charge du modèle
 // -> { kg, reps, why } ou null (pas de conseil)
@@ -64,14 +64,22 @@ function suggestNext(exId, targetReps, rule, startKg) {
     return { kg: 0, reps: best + 1, why: 'Poids du corps : vise ' + (best + 1) + ' reps, 1 de plus que ton meilleur de la dernière fois.' };
   }
   if (ok(last)) {
-    return { kg: roundTo(last.kg + inc, inc), reps: range.lo, why: goal + ' reps à toutes les séries la dernière fois : +' + kgText(inc) + '.' };
+    return { kg: round2kg(last.kg + inc), reps: range.lo, why: goal + ' reps à toutes les séries la dernière fois : +' + kgText(inc) + '.' };
   }
-  // séances de suite à cette charge sans réussite
-  let stalls = 0;
-  for (const w of hist) { if (w.kg !== last.kg || ok(w)) break; stalls++; }
+  // séances de suite à cette charge sans réussite, comptées depuis le dernier record de reps (8/8/8 puis 9/9/9 : progrès, pas blocage)
+  const end = hist.findIndex((w) => w.kg !== last.kg || ok(w));
+  let stalls = 0, best = -1;
+  for (const w of hist.slice(0, end < 0 ? hist.length : end).reverse()) {
+    const total = w.reps.reduce((a, b) => a + b, 0);
+    if (total > best) { best = total; stalls = 1; } else stalls++;
+  }
   if (stalls >= STALL_MAX) {
-    const kg = Math.max(0, roundTo(last.kg * DELOAD, inc));
-    return { kg, reps: range.lo, why: 'Bloqué ' + stalls + ' séances à ' + kgText(last.kg) + ' : décharge de 10 % pour repartir.' };
+    // on retire des paliers entiers (au moins un), sans passer sous la barre vide
+    const cut = last.kg * (1 - DELOAD), bar = barOf(exId);
+    const kg = Math.max(bar != null && last.kg >= bar ? bar : 0, round2kg(last.kg - (inc > 0 ? Math.max(1, Math.round(cut / inc)) * inc : cut)));
+    const stuck = 'Bloqué ' + stalls + ' séances à ' + kgText(last.kg) + ' : ';
+    if (kg > 0 && kg < last.kg) return { kg, reps: range.lo, why: stuck + 'on redescend à ' + kgText(kg) + ' pour repartir.' };
+    return { kg: last.kg, reps: range.lo, why: stuck + 'impossible de descendre plus bas, vise des reps propres.' };
   }
   if (double) {
     const reps = Math.min(range.hi, Math.min(...last.reps) + 1);

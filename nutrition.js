@@ -72,7 +72,7 @@ const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2
 
 const nutri = {
   doc: cleanNutri(null),
-  load() { try { this.doc = cleanNutri(JSON.parse(localStorage.getItem(NUTRI_KEY))); } catch (e) {} },
+  load() { this.doc = cleanNutri(loadJson(NUTRI_KEY)); },
   save() {
     try { localStorage.setItem(NUTRI_KEY, JSON.stringify(this.doc)); return true; }
     catch (e) { toast('Stockage plein : ton journal n\'est PAS enregistré sur cet appareil.'); return false; }
@@ -83,8 +83,9 @@ const nutri = {
   // enregistre un produit (null : le supprime ; le journal garde ses valeurs)
   putFood(c, f) { this.doc.foods[c] = f ? { n: f.n, v: f.v, q: f.q || 100, u: Date.now() } : { x: 1, u: Date.now() }; if (!f && this.doc.favs[c]) this.doc.favs[c] = { x: 1, u: Date.now() }; this.changed(); },
   // écrit une entrée (null : la supprime), puis synchronise
-  put(id, e) { this.doc.log[id] = e ? { ...e, u: Date.now() } : { x: 1, u: Date.now() }; this.changed(); },
-  changed() { this.save(); syncSoon(4000); refreshView(); }, // 4 s : plusieurs aliments d'un même repas partent ensemble
+  put(id, e) { this.doc.log[id] = e ? { ...e, u: Date.now() } : { x: 1, u: Date.now() }; return this.changed(); },
+  // -> false si l'appareil n'a pas pu enregistrer : l'alerte est affichée, ne pas la remplacer par un message de réussite
+  changed() { const ok = this.save(); syncSoon(4000); refreshView(); return ok; }, // 4 s : plusieurs aliments d'un même repas partent ensemble
 };
 nutri.load();
 
@@ -251,9 +252,10 @@ function openPortion(food, ctx) {
     if (!q) return toast('Quantité invalide');
     if (food.off) nutri.putFood(food.c, food); // gardé : le prochain scan marche sans réseau
     const item = { n: food.n, q, v: food.v, ...(food.c && { c: food.c }) };
+    let ok = true;
     if (ctx.pick) ctx.pick(item);
-    else nutri.put(ctx.id || newId(), { d: ctx.day, m: meal.value(), ...item, ...(food.r && { r: food.r, i: food.i }), ...(food.w && { w: 1 }) });
-    toast(ctx.id || ctx.edit ? 'Modifié' : 'Ajouté');
+    else ok = nutri.put(ctx.id || newId(), { d: ctx.day, m: meal.value(), ...item, ...(food.r && { r: food.r, i: food.i }), ...(food.w && { w: 1 }) });
+    if (ok) toast(ctx.id || ctx.edit ? 'Modifié' : 'Ajouté');
     ov.close();
     if (ctx.onSaved) ctx.onSaved();
   };
@@ -371,8 +373,7 @@ function openGoals() {
       goals[key] = v;
     }
     nutri.doc.goals = goals;
-    nutri.changed();
-    toast('Objectifs enregistrés');
+    if (nutri.changed()) toast('Objectifs enregistrés');
     ov.close();
   };
   const field = (label, el) => h('label', { class: 'field' }, h('span', { class: 'muted' }, label), el);

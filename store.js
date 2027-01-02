@@ -8,18 +8,25 @@
 //   gear      : matériel de cet appareil (barres, disques), non synchronisé : voir plates.js
 const KEY = 'muscu.v1';
 
+// lit un JSON du stockage ; illisible : copie gardée sous « clé.illisible » avant que la prochaine sauvegarde ne l'écrase
+function loadJson(key) {
+  let raw = null;
+  try {
+    raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    try { if (raw) localStorage.setItem(key + '.illisible', raw); } catch (e2) {}
+    return null;
+  }
+}
+
 const store = {
   data: null,
   saveOk: true,
   failToastAt: 0,
 
   load() {
-    try {
-      const raw = localStorage.getItem(KEY);
-      this.data = raw ? JSON.parse(raw) : null;
-    } catch (e) {
-      this.data = null;
-    }
+    this.data = loadJson(KEY);
     if (!this.data) this.data = { version: 1, templates: [], sessions: [], activeId: null, rest: null };
     // tombstones : suppressions { id: horodatage }, nécessaires pour que la synchro propage les suppressions
     const d = this.data;
@@ -93,12 +100,20 @@ function cleanEmomOn(x) {
 function dropLiveFields(s) {
   if (s.end) for (const ex of s.exercises || []) { delete ex.why; delete ex.sugReps; }
 }
+// séries : une entrée qui n'est pas un objet est retirée, une valeur aberrante devient vide
+function cleanSets(sets) {
+  return (Array.isArray(sets) ? sets : []).filter((x) => x && typeof x === 'object').map((x) => {
+    const c = { ...x };
+    cleanNumOn(c, 'kg', 0, 10000); cleanNumOn(c, 'reps', 0, 10000); cleanNumOn(c, 'rir', 0, 100);
+    return c;
+  });
+}
 function cleanSession(s) {
   const c = { ...s };
   cleanNoteOn(c);
   if ('muscles' in c) c.muscles = cleanMuscles(c.muscles);
   if ('updatedAt' in c && !Number.isFinite(c.updatedAt)) delete c.updatedAt;
-  c.exercises = (c.exercises || []).map((e) => { const x = { ...e }; cleanNoteOn(x); cleanNumOn(x, 'targetKg', 0, 1000); cleanEmomOn(x); return x; });
+  c.exercises = (c.exercises || []).map((e) => { const x = { ...e, sets: cleanSets(e.sets) }; cleanNoteOn(x); cleanNumOn(x, 'targetKg', 0, 1000); cleanEmomOn(x); return x; });
   if ('groups' in c) { c.groups = cleanGroups(c.groups); normalizeGroups(c); } // supersets et circuits (circuits.js)
   dropLiveFields(c);
   return c;

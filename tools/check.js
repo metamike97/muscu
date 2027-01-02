@@ -8,6 +8,8 @@
 //   - nutrition (nutrition.js) : données reçues, fusion, totaux, recherche, synchro en cas d'écriture concurrente
 //   - scan (scan.js) : numéros valides, fiches Open Food Facts, produits gardés, lecture d'un vrai code-barres par le lecteur fourni
 //   - recettes (recipes.js) : macros par part, parts restantes, récents, données reçues, fusion
+//   - conseils de charge (progression.js), disques, échauffement, records
+//   - données abîmées : stockage illisible, séries mal formées, nombres mal tapés, stockage plein
 //   - synchro Garmin à la demande (course.js) : réponses de la tâche, échec, silence, coupure réseau
 const fs = require('fs');
 const path = require('path');
@@ -23,7 +25,7 @@ const ctx = vm.createContext({
   localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
   navigator: { userAgent: '' }, document: { addEventListener: noop }, window: { addEventListener: noop },
 });
-for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'plates.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'recipes.js', 'scan.js']) {
+for (const f of ['translations.js', 'ui.js', 'store.js', 'library.js', 'customex.js', 'muscles.js', 'plates.js', 'progression.js', 'circuits.js', 'sync.js', 'sessions.js', 'charts.js', 'progress.js', 'records.js', 'calendar.js', 'runs.js', 'runstats.js', 'course.js', 'weight.js', 'backup.js', 'nutrition.js', 'recipes.js', 'scan.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, f), 'utf8'), ctx, { filename: f });
 }
 const run = (code) => vm.runInContext(code, ctx);
@@ -394,6 +396,40 @@ async function garminCase({ sugAt = Infinity, answer, news = [], ms = 0, askStat
   ctx.docP = docP; run('nutri.doc = docP'); assert.deepEqual(J(run('parseBackup(JSON.stringify(buildBackup())).nutrition')), docP, 'recettes dans la sauvegarde');
   assert.deepEqual(J(run('plats.usable()')).map((p) => p.id), ['repas'], 'plus de part : la recette n\'est plus proposée'); assert.deepEqual(J(run("findPlats('plat')")).map((p) => p.id), ['repas'], 'ni dans la recherche');
   s = await nutriCase({ log: {}, plats: { r1: plat(2) } }, { log: {}, plats: { r2: plat(1) } }, { status: [200] }); assert.deepEqual(Object.keys(s.puts[0].doc.plats).sort(), ['r1', 'r2']);
+  // ---------- conseils de charge ----------
+  run(`for (const [id, equipment] of [['t_bar', 'barbell'], ['t_db', 'dumbbell'], ['t_mach', 'machine']]) lib.byId[id] = { id, equipment, primaryMuscles: ['chest'] };
+    store.data = { sessions: [], templates: [], activeId: null, gear: cleanGear(null), tombstones: { templates: {}, sessions: {}, weights: {} } };`);
+  // list : [charge, reps] de la plus ancienne à la plus récente
+  const hist = (ex, list) => { ctx.L = list; ctx.X = ex; run(`store.data.sessions = L.map(([kg, reps], i) => ({ id: 's' + i, name: 'S', start: 1e12 + i * 864e5, end: 1e12 + i * 864e5 + 36e5, exercises: [{ exId: X, sets: reps.map((r) => ({ kg, reps: r, done: true })) }] }))`); };
+  const sug = (ex, list, reps = '8-12') => { hist(ex, list); ctx.T = reps; return J(run('suggestNext(X, T, {}, null)')); };
+  const three = (kg, a, b, c) => [[kg, a], [kg, b], [kg, c]];
+  let adv = sug('t_bar', three(60, [8, 8, 8], [9, 9, 9], [10, 10, 10])); assert.deepEqual([adv.kg, adv.reps], [60, 11], 'progrès en reps : pas un blocage');
+  adv = sug('t_bar', three(60, [8, 8, 8], [8, 8, 8], [8, 8, 8])); assert.equal(adv.kg, 55, 'vrai blocage'); assert.match(adv.why, /Bloqué 3 .*55 kg/);
+  assert.equal(sug('t_bar', [[60, [8, 8]], [60, [9, 9]], [60, [8, 8]], [60, [9, 9]]]).kg, 55, 'aller-retour sans nouveau record : blocage');
+  for (const [ex, kg, want] of [['t_db', 10, 8], ['t_mach', 10, 7.5], ['t_mach', 5, 2.5], ['t_mach', 2.5, 2.5], ['t_bar', 20, 20], ['t_bar', 22.5, 20]]) assert.equal(sug(ex, three(kg, [8, 7], [8, 7], [8, 7])).kg, want, 'décharge ' + ex + ' ' + kg);
+  for (const [ex, kg, want] of [['t_db', 9, 11], ['t_db', 10, 12], ['t_mach', 61, 63.5], ['t_bar', 60, 62.5]]) { adv = sug(ex, [[kg, [12, 12]]]); assert.equal(adv.kg, want, 'hausse ' + ex + ' ' + kg); assert.ok(adv.why.includes('+' + run('fmtNum')(want - kg) + ' kg'), adv.why); }
+  assert.deepEqual(J(run("plateSplit(82.5, 20)")), { side: [25, 5, 1.25], kg: 82.5 });
+  const warm = J(run("warmupSets(100, 't_bar')")); assert.equal(warm[0].kg, 20); assert.ok(warm.every((x, i) => x.kg < 100 && (!i || x.kg > warm[i - 1].kg)), 'échauffement : montée, sous la charge de travail');
+  hist('t_bar', [[60, [8]], [62.5, [8]]]); assert.equal(run('prFlags(store.data.sessions[1])').size, 1, 'record battu'); assert.equal(run('prFlags(store.data.sessions[0])').size, 0, 'première fois : pas de record annoncé');
+
+  // ---------- données abîmées ----------
+  for (const [txt, want] of [['2 500', 2500], ['2\u202f500', 2500], ['80,5', 80.5], ['80,', 80], ['0', 0], ['12abc', null], ['1.234,5', null], ['', null], ['-', null]]) assert.equal(run('parseNum')(txt), want, 'nombre : ' + txt);
+  ctx.bad = { app: 'muscu', version: 1, data: { templates: [], sessions: [{ id: 'z', name: 'Z', start: 1, end: 2, exercises: [{ exId: 'a', sets: [null, 'x', { kg: 50, reps: 8, done: true }, { kg: 'lourd', reps: 8, done: true }] }] }] } };
+  assert.deepEqual(J(run('parseBackup(JSON.stringify(bad)).sessions[0].exercises[0].sets')), [{ kg: 50, reps: 8, done: true }, { kg: null, reps: 8, done: true }], 'séries abîmées');
+  assert.deepEqual(J(run("cleanGroups({ a: { kind: 'superset', rounds: 60, rest: 0, work: 40, minutes: 130 } }).a")), { kind: 'superset', mode: 'classique', rounds: 50, rest: 0, work: 40, minutes: 120 }, 'hors limites : ramené à la limite');
+  const disk = { k: '{"coupé', ok: '{"a":1}' };
+  ctx.localStorage.getItem = (k) => disk[k] ?? null; ctx.localStorage.setItem = (k, v) => { disk[k] = v; };
+  assert.equal(run("loadJson('k')"), null); assert.equal(disk['k.illisible'], '{"coupé', 'original gardé'); assert.deepEqual(J(run("loadJson('ok')")), { a: 1 }); assert.equal(disk['ok.illisible'], undefined);
+  run('toast = () => {}; refreshView = () => {}; syncSoon = () => {};');
+  assert.equal(run("nutri.put('q1', null)"), true); ctx.localStorage.setItem = () => { throw new Error('plein'); }; assert.equal(run("nutri.put('q1', null)"), false, 'stockage plein : pas de « Ajouté »');
+  ctx.localStorage.getItem = () => null; ctx.localStorage.setItem = noop;
+  // déconnexion pendant une synchro : pas d'exception
+  run("sync.cfg = { repo: 'a/b', token: 'x' }; sync.busy = false;"); ctx.fakeFetch = async () => { run('sync.cfg = null'); return { ok: false, status: 404, json: async () => ({}) }; };
+  const realFetch = ctx.fetch; ctx.fetch = (...a) => ctx.fakeFetch(...a); assert.equal(await run('runSync()'), false); assert.equal(run('sync.busy'), false); ctx.fetch = realFetch;
+  // même jour : course du matin avant la muscu du soir
+  ctx.T0 = new Date(2030, 0, 2, 19).getTime(); run("store.data.sessions = [{ id: 'm', name: 'M', start: T0, end: T0 + 36e5, exercises: [] }]; runs.list = [cleanRun({ id: '1', start: '2030-01-02T07:00', title: 'Ville', kind: 'ef', km: 5, durationSec: 1800 })];");
+  assert.deepEqual(J(run("recapItems(dayNum('2030-01-02')).sort((a, b) => a.t - b.t).map((x) => x.sport)")), ['Course', 'Muscu']);
+
   // tous les fichiers de la page sont dans le cache hors ligne, et existent
   const assets = fs.readFileSync(path.join(root, 'sw.js'), 'utf8').match(/const ASSETS = \[([\s\S]*?)\];/)[1].match(/'[^']+'/g).map((a) => a.slice(1, -1));
   for (const a of assets) assert.ok(fs.existsSync(path.join(root, a)), a);

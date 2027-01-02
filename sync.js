@@ -53,28 +53,35 @@ async function apiFail(r) {
   return new SyncError(r.status, msg);
 }
 
-// -> { doc, sha } ; doc = null si le fichier n'existe pas encore
-async function readRemote() {
-  const repo = sync.cfg.repo;
-  const r = await ghApi('/repos/' + repo + '/contents/' + SYNC_FILE);
-  if (r.status === 404) {
-    // fichier absent, ou dépôt inaccessible avec ce jeton ? on lève le doute
-    const chk = await ghApi('/repos/' + repo);
-    if (!chk.ok) throw await apiFail(chk);
-    return { doc: null, sha: null };
-  }
+// lit un fichier JSON du dépôt de synchro -> { sha, doc() }, null si absent
+async function readRepoJson(name) {
+  const repo = '/repos/' + sync.cfg.repo;
+  const r = await ghApi(repo + '/contents/' + name);
+  if (r.status === 404) return null;
   if (!r.ok) throw await apiFail(r);
   const j = await r.json();
-  let b64 = j.encoding === 'base64' && j.content ? j.content : null;
+  let b64 = j.content;
   if (!b64) { // fichier > 1 Mo : l'API "contents" ne renvoie pas le contenu, on passe par le blob
-    const b = await ghApi('/repos/' + repo + '/git/blobs/' + j.sha);
+    const b = await ghApi(repo + '/git/blobs/' + j.sha);
     if (!b.ok) throw await apiFail(b);
     b64 = (await b.json()).content;
   }
+  return { sha: j.sha, doc: () => JSON.parse(b64dec(b64)) };
+}
+
+// data.json -> { doc, sha } ; doc = null si le fichier n'existe pas encore
+async function readRemote() {
+  const f = await readRepoJson(SYNC_FILE);
+  if (!f) {
+    // fichier absent, ou dépôt inaccessible avec ce jeton ? on lève le doute
+    const chk = await ghApi('/repos/' + sync.cfg.repo);
+    if (!chk.ok) throw await apiFail(chk);
+    return { doc: null, sha: null };
+  }
   let doc;
-  try { doc = JSON.parse(b64dec(b64)); } catch (e) { throw new SyncError(0, 'Le fichier de synchronisation est illisible.'); }
+  try { doc = f.doc(); } catch (e) { throw new SyncError(0, 'Le fichier de synchronisation est illisible.'); }
   if (!doc || !Array.isArray(doc.templates) || !Array.isArray(doc.sessions)) throw new SyncError(0, 'Le fichier de synchronisation est invalide.');
-  return { doc: normDoc(doc), sha: j.sha };
+  return { doc: normDoc(doc), sha: f.sha };
 }
 
 async function writeRemote(doc, sha, file = SYNC_FILE, label = 'Synchro') {
@@ -86,6 +93,15 @@ async function writeRemote(doc, sha, file = SYNC_FILE, label = 'Synchro') {
     // sha périmé : 409, parfois 422 avec un message qui parle de sha
     if (e.status === 409 || (e.status === 422 && /sha/i.test(e.message))) e.conflict = true;
     throw e;
+  }
+}
+
+// écrit un petit fichier JSON dans le dépôt de synchro ; modifié entre-temps ailleurs : relu puis réessayé
+async function writeRepoJson(name, doc, label) {
+  for (let attempt = 0; ; attempt++) {
+    const old = await readRepoJson(name);
+    try { return await writeRemote(doc, old && old.sha, name, label); }
+    catch (e) { if (!e.conflict || attempt >= 3) throw e; }
   }
 }
 
@@ -194,6 +210,7 @@ async function runSync({ manual = false } = {}) {
   if (sync.busy) { sync.pending = true; return false; }
   if (!manual && navigator.onLine === false) return false;
   sync.busy = true;
+  const cfg = sync.cfg; // « Déconnecter » pendant la synchro met sync.cfg à null
   let ok = false;
   try {
     let merged;
@@ -207,14 +224,14 @@ async function runSync({ manual = false } = {}) {
     // on refusionne avec l'état local ACTUEL : il a pu changer pendant les appels réseau
     applyDoc(mergeDocs(localDoc(), merged));
     if (canon(localDoc()) !== canon(merged)) sync.pending = true; // modifié pendant la synchro : on repasse
-    sync.cfg.lastSync = Date.now();
-    sync.cfg.lastError = null;
+    cfg.lastSync = Date.now();
+    cfg.lastError = null;
     ok = true;
-    try { await syncNutri(); } catch (e) { sync.cfg.lastError = 'Nutrition : ' + friendlyError(e); ok = false; if (manual) toast(sync.cfg.lastError); } // journal (nutrition.js) : un échec est signalé, il n'est pas encore sauvegardé
+    try { await syncNutri(); } catch (e) { cfg.lastError = 'Nutrition : ' + friendlyError(e); ok = false; if (manual && sync.on) toast(cfg.lastError); } // journal (nutrition.js) : un échec est signalé, il n'est pas encore sauvegardé
     try { await fetchRuns(); } catch (e) {} // courses Garmin (runs.js) : une erreur ici ne bloque pas la synchro
   } catch (e) {
-    sync.cfg.lastError = friendlyError(e);
-    if (manual) toast(sync.cfg.lastError);
+    cfg.lastError = friendlyError(e);
+    if (manual && sync.on) toast(cfg.lastError);
   } finally {
     sync.busy = false;
     sync.save();

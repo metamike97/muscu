@@ -706,25 +706,51 @@ function viewSession(sid) {
   if (!s) return;
   const ov = overlay();
   ov.onClose(() => refreshView()); // calendrier et historique à jour après d'éventuelles corrections
-  const flags = prFlags(s);
+  let flags = prFlags(s);
   const busy = !!store.data.activeId;
+  const changed = () => { s.updatedAt = Date.now(); store.save(); syncSoon(); };
   // les notes restent modifiables après coup ; updatedAt fait gagner la version la plus récente à la synchro
   // enregistré à chaque frappe (pas seulement à la perte de focus : sur iPhone, toucher « Fermer » ne la déclenche pas toujours)
   const noteBox = (obj, placeholder, rows) => h('textarea', { class: 'note', rows, maxLength: NOTE_MAX, placeholder, value: obj.note || '', oninput: (e) => {
     const v = e.target.value;
     if (v.trim()) obj.note = v; else delete obj.note; // le champ garde le texte tel quel (espaces compris)
-    s.updatedAt = Date.now();
-    store.save();
-    syncSoon();
+    changed();
   } });
+  const volumeLine = h('p', { class: 'muted' });
+  const drawVolume = () => { volumeLine.textContent = 'Volume total : ' + Math.round(volume(s)) + ' kg'; };
+  drawVolume();
+  // séries d'un exercice, corrigeables après coup ; une saisie vide ou aberrante est ignorée
+  const redraws = [];
+  function setsBlock(ex, ei) {
+    const box = h('div');
+    let editing = false;
+    const input = (x, key, label, max) => h('input', { type: 'text', inputMode: key === 'kg' ? 'decimal' : 'numeric', class: 'num sm', value: fmtNum(x[key]), 'aria-label': label, oninput: (e) => {
+      const v = fin(parseNum(e.target.value), key === 'kg' ? 0 : 1, max);
+      if (v == null || (key === 'reps' && !Number.isInteger(v))) return;
+      x[key] = v;
+      changed();
+      drawVolume();
+    } });
+    const draw = () => setChildren(box,
+      ex.sets.map((x, i) => [
+        h('div', { class: 'histset' }, h('span', { class: 'muted' }, 'Série ' + (i + 1)), editing
+          ? h('span', { class: 'row' }, input(x, 'kg', 'Série ' + (i + 1) + ', kg', 1000), ' kg × ', input(x, 'reps', 'Série ' + (i + 1) + ', répétitions', 999))
+          : h('span', {}, fmtNum(x.kg) + ' kg × ' + x.reps + (x.rir != null ? ' · RIR ' + x.rir : ''))),
+        !editing && flags.has(ei + ':' + i) && h('div', { class: 'pr small' }, '🏆 ' + prText(flags.get(ei + ':' + i), x)),
+      ]),
+      h('button', { class: 'linkbtn', onclick: () => { editing = !editing; flags = prFlags(s); redraws.forEach((f) => f()); } }, editing ? 'Terminé' : 'Corriger les séries'));
+    redraws.push(draw);
+    draw();
+    return box;
+  }
   ov.el.append(h('div', { class: 'pad' },
     h('div', { class: 'row between' }, h('div', { class: 'grow' }, h('h1', {}, s.name), h('div', { class: 'muted' }, fmtDate(s.start) + ' · ' + fmtClock((s.end - s.start) / 1000))), h('button', { class: 'btn', onclick: () => ov.close() }, 'Fermer')),
-    h('p', { class: 'muted' }, 'Volume total : ' + Math.round(volume(s)) + ' kg'),
+    volumeLine,
     noteBox(s, 'Note de séance…', 2),
     h('div', { class: 'card' },
       h('b', {}, 'Groupes ciblés'),
       sessionMap(s),
-      muscleChips(sessionMuscles(s), (m) => { s.muscles = m; s.updatedAt = Date.now(); store.save(); syncSoon(); }),
+      muscleChips(sessionMuscles(s), (m) => { s.muscles = m; changed(); }),
       h('p', { class: 'muted small' }, 'Modifie-les pour corriger le calendrier.')),
     s.exercises.map((ex, ei) => [
       groupOf(s, ex) && s.exercises.findIndex((e) => e.gid === ex.gid) === ei && h('div', { class: 'group-h done' },
@@ -732,10 +758,7 @@ function viewSession(sid) {
         h('div', { class: 'grow' }, h('b', {}, modeLabel(groupOf(s, ex))), h('div', { class: 'muted small' }, describeGroup(groupOf(s, ex)) + (groupResultText(groupOf(s, ex)) ? ' · ' + groupResultText(groupOf(s, ex)) : '')))),
       h('div', { class: 'card' + (groupOf(s, ex) ? ' in-group' : '') },
       h('b', {}, (groupOf(s, ex) ? groupLetter(s, ex.gid) + (groupMembers(s, ex.gid).indexOf(ex) + 1) + ' · ' : '') + lib.fr(ex.exId)), h('div', { class: 'en' }, lib.en(ex.exId)),
-      ex.sets.map((x, i) => [
-        h('div', { class: 'histset' }, h('span', { class: 'muted' }, 'Série ' + (i + 1)), h('span', {}, fmtNum(x.kg) + ' kg × ' + x.reps + (x.rir != null ? ' · RIR ' + x.rir : ''))),
-        flags.has(ei + ':' + i) && h('div', { class: 'pr small' }, '🏆 ' + prText(flags.get(ei + ':' + i), x)),
-      ]),
+      setsBlock(ex, ei),
       noteBox(ex, 'Note sur cet exercice…', 1))]),
     h('button', { class: 'btn primary wide', disabled: busy, onclick: () => { ov.close(); startSession(fromSession(s)); } }, 'Refaire cette séance'),
     busy && h('p', { class: 'muted small' }, 'Termine ou abandonne la séance en cours pour en démarrer une autre.'),
